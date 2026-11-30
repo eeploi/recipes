@@ -783,7 +783,7 @@ jobs:
             echo "deploy ALL=(root) NOPASSWD: /usr/local/sbin/eeploi-helper" > /etc/sudoers.d/eeploi
             chmod 440 /etc/sudoers.d/eeploi
             visudo -cqf /etc/sudoers.d/eeploi
-            # The image may bring a user in sudo (cloud-init's default user): step 4 refuses that, as
+            # The image may bring a user in sudo (the default user of cloud-init): step 4 refuses that, as
             # on a provider image, so it leaves sudo first, by name in the log.
             members=$(getent group sudo | cut -d: -f4)
             echo "in sudo before step 4: ${members:-nobody}"
