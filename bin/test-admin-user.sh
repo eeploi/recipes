@@ -60,6 +60,8 @@ stops() {
 }
 
 [ ! -e /etc/eeploi/admin-user ] || fail "a record before the test"
+# Else every case below stops on sudo, not on its own value.
+[ -z "$(getent group sudo | cut -d: -f4)" ] || fail "sudo has members before the test"
 state > "$tmp/before"
 
 # Only some of the three.

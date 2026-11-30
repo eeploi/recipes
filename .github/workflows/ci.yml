@@ -1054,8 +1054,16 @@ jobs:
       # the user, a second run changes nothing; it logs in with its key and sudo asks its password;
       # the deploy user and a user in eeploi-ssh log in, a user in no group doesn't; the
       # fingerprint's default-user skips it.
+      # The container's image may bring a user in sudo (cloud-init's default user, with no
+      # datasource): the step refuses that, as on a provider's image, so it leaves sudo here first,
+      # by name in the log.
       - name: server, the admin user
-        run: docker exec server bin/test-admin-user.sh
+        run: |
+          docker exec server bash -euc '
+            members=$(getent group sudo | cut -d: -f4)
+            echo "in sudo before the test: ${members:-nobody}"
+            for user in ${members//,/ }; do gpasswd -d "$user" sudo > /dev/null; done
+            bin/test-admin-user.sh'
 
       # The probes on the whole server, with secrets planted where a probe reads and an IP banned:
       # none of them shows, the lines expected do, and a probe that leaks, writes to /etc or to
