@@ -6,6 +6,8 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.10.0
+
 ### Added
 
 - `first-boot/04-admin-user.sh`, without a check: a new server can get one admin user for its owner, from three values in the user data (`{admin_user}`, `{admin_key}`, `{admin_hash}`): a home and bash, in `sudo`, the password from its hash, and the one public key without options. It stops first when `sudo` has a member or is a user's main group, also without values. The step checks all three before it writes anything (the name, 3 to 12 lowercase letters and not one the helper reserves; the key's type and size; a SHA-512 or yescrypt hash) and stops the first boot on a bad one; all three empty is no admin user. The home is 750. It writes `/etc/eeploi/admin-user` with the name and verifies the user once; after the first boot the user is the owner's, and no check judges it. The fingerprint's `default-user` skips it, as the deploy user (D-31, #90).
