@@ -899,9 +899,9 @@ jobs:
             if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with moduli 0600"; exit 1; fi
             chmod 644 /etc/ssh/eeploi-moduli
             bash /root/ssh-check
-            gpasswd -q -a deploy eeploi-ssh
+            gpasswd -a deploy eeploi-ssh > /dev/null
             if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a member in eeploi-ssh"; exit 1; fi
-            gpasswd -q -d deploy eeploi-ssh
+            gpasswd -d deploy eeploi-ssh > /dev/null
             useradd -M -N -g eeploi-ssh -s /usr/sbin/nologin x
             if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a user of group eeploi-ssh"; exit 1; fi
             userdel x

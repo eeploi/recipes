@@ -146,7 +146,7 @@ useradd -m -s /bin/bash stranger
 install -d -m 700 -o stranger -g stranger /home/stranger/.ssh
 install -m 600 -o stranger -g stranger "$tmp/ed25519.pub" /home/stranger/.ssh/authorized_keys
 if login "$tmp/ed25519" stranger true 2> /dev/null; then fail "a user in none of the groups logs in"; fi
-gpasswd -q -a stranger eeploi-ssh
+gpasswd -a stranger eeploi-ssh > /dev/null
 login "$tmp/ed25519" stranger true || fail "a user in eeploi-ssh can't log in"
 userdel -r stranger 2> /dev/null
 [ -z "$(getent group eeploi-ssh | cut -d: -f4)" ] || fail "eeploi-ssh is not empty again"
