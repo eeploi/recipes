@@ -730,6 +730,14 @@ jobs:
           echo "$changed"
           [ "$(grep -c '^>' <<< "$changed")" = 2 ]
 
+      # The admin step's reserved names are the helper's RESERVED_USERS and RESERVED_GROUPS, no more,
+      # no fewer.
+      - name: the admin step's reserved names, the helper's
+        run: |
+          diff <(sed -nE "s/^RESERVED_(USERS|GROUPS)='([^']*)'$/\2/p" "$RUNNER_TEMP/helper/eeploi-helper" | tr '|' '\n' | sort -u) \
+            <(sed -n '/case \$admin_user in/,/that name is reserved/p' first-boot/04-admin-user.sh \
+              | sed -e 's/case \$admin_user in//' -e 's/).*//' | tr -s ' |\\' '\n' | grep . | sort -u)
+
       # The release from a local tag, with the helper's version as min-helper, its manifest signed
       # with the test key, in the folders of a GitHub release.
       - name: release, signed with the test key
@@ -775,6 +783,11 @@ jobs:
             echo "deploy ALL=(root) NOPASSWD: /usr/local/sbin/eeploi-helper" > /etc/sudoers.d/eeploi
             chmod 440 /etc/sudoers.d/eeploi
             visudo -cqf /etc/sudoers.d/eeploi
+            # The image may bring a user in sudo (cloud-init's default user): step 4 refuses that, as
+            # on a provider image, so it leaves sudo first, by name in the log.
+            members=$(getent group sudo | cut -d: -f4)
+            echo "in sudo before step 4: ${members:-nobody}"
+            for user in ${members//,/ }; do gpasswd -d "$user" sudo > /dev/null; done
             bin/render.sh --no-first-boot > /root/by-hand.sh
             bash /root/by-hand.sh
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.
@@ -872,8 +885,8 @@ jobs:
       # member in eeploi-ssh and without that group, which the step makes again; on another member
       # of the deploy group or a user whose main group it is (the deploy user as its member passes);
       # on a 00-eeploi.conf.prev left aside. The step stops, SSH as it was, when the deploy user has
-      # no group of its own name, and puts the config back, the old eeploi.conf kept, when sshd
-      # refuses it.
+      # no group of its own name, or sudo has a member or is a user's main group (/etc unchanged),
+      # and puts the config back, the old eeploi.conf kept, when sshd refuses it.
       - name: server, the SSH check
         run: |
           docker exec server bash -euc '
@@ -930,6 +943,19 @@ jobs:
             if bash /root/ssh-step 2> /root/out; then echo "step 4 passed without the deploy group"; exit 1; fi
             grep -qxF "the deploy user is in no group of its own name, SSH is as it was" /root/out
             usermod -g deploy deploy; groupdel other
+            useradd -M -N -s /usr/sbin/nologin x
+            gpasswd -a x sudo > /dev/null
+            bin/etc-state.sh > /root/etc-before
+            if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with a member in sudo"; exit 1; fi
+            grep -qxF "the sudo group has members, SSH is as it was" /root/out
+            bin/etc-state.sh | diff /root/etc-before -
+            gpasswd -d x sudo > /dev/null
+            usermod -g sudo x
+            bin/etc-state.sh > /root/etc-before
+            if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with sudo as a main group"; exit 1; fi
+            grep -qxF "sudo is a user'\''s main group, SSH is as it was" /root/out
+            bin/etc-state.sh | diff /root/etc-before -
+            userdel x
             echo "Bogus yes" > /etc/ssh/sshd_config.d/00-aaa.conf
             echo "# an old eeploi config" > /etc/ssh/sshd_config.d/eeploi.conf
             if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with a config sshd refuses"; exit 1; fi
@@ -1054,16 +1080,8 @@ jobs:
       # the user, a second run changes nothing; it logs in with its key and sudo asks its password;
       # the deploy user and a user in eeploi-ssh log in, a user in no group doesn't; the
       # fingerprint's default-user skips it.
-      # The container's image may bring a user in sudo (cloud-init's default user, with no
-      # datasource): the step refuses that, as on a provider's image, so it leaves sudo here first,
-      # by name in the log.
       - name: server, the admin user
-        run: |
-          docker exec server bash -euc '
-            members=$(getent group sudo | cut -d: -f4)
-            echo "in sudo before the test: ${members:-nobody}"
-            for user in ${members//,/ }; do gpasswd -d "$user" sudo > /dev/null; done
-            bin/test-admin-user.sh'
+        run: docker exec server bin/test-admin-user.sh
 
       # The probes on the whole server, with secrets planted where a probe reads and an IP banned:
       # none of them shows, the lines expected do, and a probe that leaks, writes to /etc or to

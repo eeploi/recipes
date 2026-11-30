@@ -14,7 +14,8 @@ ssh_group() {
   local group
   group=$(getent group "$1") || { echo "no $1 group" >&2; exit 1; }
   [ -z "${group##*:}" ] || [ "${group##*:}" = "$2" ] || { echo "$1 has members" >&2; exit 1; }
-  ! awk -F: -v g="$(cut -d: -f3 <<< "$group")" -v u="$2" '$4 == g && $1 != u { f = 1 } END { exit !f }' /etc/passwd \
+  # A count, so an awk that fails fails the check too.
+  [ "$(awk -F: -v g="$(cut -d: -f3 <<< "$group")" -v u="$2" '$4 == g && $1 != u { n++ } END { print n + 0 }' /etc/passwd)" = 0 ] \
     || { echo "$1 is another user's main group" >&2; exit 1; }
 }
 ssh_group eeploi-ssh ''

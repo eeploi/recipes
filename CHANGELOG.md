@@ -12,7 +12,7 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ### Changed
 
-- Step 4 lets in the groups of the deploy user, `sudo` and `eeploi-ssh` (`AllowGroups`), instead of the deploy user only (`AllowUsers`), and makes the `eeploi-ssh` group, empty. It stops before any change when the deploy user has no group of its own name, and puts the config before back when `sshd -t` refuses the new one. An old `eeploi.conf` goes only once `sshd -t` takes the new config. Its check needs that `AllowGroups` line, no `AllowUsers`, the group, empty, the deploy user's group with no other member or user, and no `00-eeploi.conf.prev` left aside (#90).
+- Step 4 lets in the groups of the deploy user, `sudo` and `eeploi-ssh` (`AllowGroups`), instead of the deploy user only (`AllowUsers`), and makes the `eeploi-ssh` group, empty. It stops before any change when the deploy user has no group of its own name, or when `sudo` has a member other than the admin user or is a user's main group, and puts the config before back when `sshd -t` refuses the new one. An old `eeploi.conf` goes only once `sshd -t` takes the new config. Its check needs that `AllowGroups` line, no `AllowUsers`, the group, empty, the deploy user's group with no other member or user, and no `00-eeploi.conf.prev` left aside (#90).
 
 ## 0.9.0
 

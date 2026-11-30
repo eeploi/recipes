@@ -14,11 +14,11 @@ admin_fail() { echo "No admin user made: $1" >&2; exit 1; }
 admin_record=/etc/eeploi/admin-user
 admin_known=''
 if [ -f "$admin_record" ] && [ ! -L "$admin_record" ]; then admin_known=$(cat "$admin_record"); fi
-# D-31: sudo logs in over SSH, so first, also without values: nobody in sudo but the user this step
-# made, and nobody's main group (no sudo user an image brings).
+# D-31: sudo logs in over SSH, so again here (step 4 stops first), also without values: nobody in
+# sudo but the user this step made, and nobody's main group (no sudo user an image brings).
 admin_sudo=$(getent group sudo) || admin_fail 'there is no sudo group'
 [ -z "${admin_sudo##*:}" ] || [ "${admin_sudo##*:}" = "$admin_known" ] || admin_fail 'the sudo group has members'
-! awk -F: -v g="$(cut -d: -f3 <<< "$admin_sudo")" '$4 == g { f = 1 } END { exit !f }' /etc/passwd \
+[ "$(awk -F: -v g="$(cut -d: -f3 <<< "$admin_sudo")" '$4 == g { n++ } END { print n + 0 }' /etc/passwd)" = 0 ] \
   || admin_fail 'sudo is a user'\''s main group'
 if [ -z "$admin_user$admin_key$admin_hash" ]; then
   echo 'No admin user'
