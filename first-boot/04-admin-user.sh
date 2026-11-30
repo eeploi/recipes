@@ -2,12 +2,14 @@
 #    written, an error never prints one. The record makes a run again change nothing.
 # D-31: sudo, a key line without options, verified once here, no check.
 STEP='4. Admin user'
-# The values as data, never as bash: a quoted here-document.
-{ read -r _ admin_user; read -r _ admin_key; read -r _ admin_hash; } <<'EEPLOI_ADMIN'
+# The values as data, never as bash: a quoted here-document, each line as it is (no space trimmed).
+{ IFS= read -r admin_user; IFS= read -r admin_key; IFS= read -r admin_hash; } <<'EEPLOI_ADMIN'
 user {admin_user}
 key {admin_key}
 hash {admin_hash}
 EEPLOI_ADMIN
+admin_user=${admin_user#user} admin_key=${admin_key#key} admin_hash=${admin_hash#hash}
+admin_user=${admin_user# } admin_key=${admin_key# } admin_hash=${admin_hash# }
 admin_fail() { echo "No admin user made: $1" >&2; exit 1; }
 admin_record=/etc/eeploi/admin-user
 if [ -z "$admin_user$admin_key$admin_hash" ]; then
@@ -41,8 +43,8 @@ else
   printf '%s:%s\n' "$admin_user" "$admin_hash" | chpasswd -e
   install -d -m 700 -o "$admin_user" -g "$admin_user" "/home/$admin_user/.ssh"
   install -m 600 -o "$admin_user" -g "$admin_user" /dev/stdin "/home/$admin_user/.ssh/authorized_keys" <<< "$admin_key"
-  install -m 644 /dev/stdin "$admin_record" <<< "$admin_user"
   [[ " $(id -nG "$admin_user") " == *' sudo '* && "$(getent shadow "$admin_user" | cut -d: -f2)" == "$admin_hash"
     && "$(cat "/home/$admin_user/.ssh/authorized_keys")" == "$admin_key" ]] || admin_fail 'the user is not as written'
+  install -m 644 /dev/stdin "$admin_record" <<< "$admin_user"
   echo 'The admin user is made'
 fi

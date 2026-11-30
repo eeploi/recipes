@@ -71,6 +71,8 @@ stops 1owner "$ed" "$hash6"
 stops -owner "$ed" "$hash6"
 stops "o$(printf 'x%.0s' {1..32})" "$ed" "$hash6"
 stops 'own er' "$ed" "$hash6"
+stops ' owner' "$ed" "$hash6"
+stops 'owner ' "$ed" "$hash6"
 stops "owner$(printf '\r')" "$ed" "$hash6"
 stops root "$ed" "$hash6"
 stops deploy "$ed" "$hash6"
@@ -88,6 +90,8 @@ stops owner "ssh-ed25519 ${rsa3072#* }" "$hash6"
 stops owner "sk-ssh-ed25519@openssh.com ${ed#* }" "$hash6"
 stops owner "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBroken" "$hash6"
 stops owner "$ed$(printf '\r')" "$hash6"
+stops owner "$ed " "$hash6"
+stops owner " $ed" "$hash6"
 # The hash.
 stops owner "$ed" "$plain"
 stops owner "$ed" "$(openssl passwd -1 secret)"
@@ -95,6 +99,7 @@ stops owner "$ed" '!'
 stops owner "$ed" '*'
 stops owner "$ed" "$hash6:0"
 stops owner "$ed" "${hash6%?}"
+stops owner "$ed" "$hash6 "
 
 # No values: no admin user, nothing changed.
 render '' '' ''

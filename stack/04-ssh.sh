@@ -46,7 +46,7 @@ HostKey /etc/ssh/ssh_host_rsa_key
 SSHD
 if ! sshd -t; then
   if [ -f "$SSHD_CONF.prev" ]; then mv -f "$SSHD_CONF.prev" "$SSHD_CONF"; else rm -f "$SSHD_CONF"; fi
-  echo 'sshd refuses the new config, SSH is as it was' >&2; exit 1
+  echo 'sshd refuses the new config, the SSH config is as it was' >&2; exit 1
 fi
 rm -f "$SSHD_CONF.prev"
 # Ubuntu's sshd-socket-generator writes ssh.socket's addresses from the Port above, on IPv4 and

@@ -10,7 +10,9 @@ ssh_settings=$(sshd -T)
 [ "$(grep -E '^allow(users|groups) ' <<< "$ssh_settings" | paste -sd' ')" = "allowgroups $DEPLOY_USER allowgroups sudo allowgroups eeploi-ssh" ] \
   || { echo "sshd -T: not allowgroups $DEPLOY_USER sudo eeploi-ssh only" >&2; exit 1; }
 ssh_group=$(getent group eeploi-ssh) || { echo 'no eeploi-ssh group' >&2; exit 1; }
+ssh_gid=$(cut -d: -f3 <<< "$ssh_group")
 [ -z "${ssh_group##*:}" ] || { echo 'eeploi-ssh has members' >&2; exit 1; }
+! cut -d: -f4 /etc/passwd | grep -qxF "$ssh_gid" || { echo 'eeploi-ssh is a user'\''s group' >&2; exit 1; }
 for setting in 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no' \
   'pubkeyauthentication yes' 'maxauthtries 3' 'logingracetime 20' 'maxstartups 10:30:60' \
   'x11forwarding no' 'allowagentforwarding no' 'allowtcpforwarding local' 'allowstreamlocalforwarding local' \

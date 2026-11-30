@@ -902,6 +902,9 @@ jobs:
             gpasswd -q -a deploy eeploi-ssh
             if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a member in eeploi-ssh"; exit 1; fi
             gpasswd -q -d deploy eeploi-ssh
+            useradd -M -N -g eeploi-ssh -s /usr/sbin/nologin x
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a user of group eeploi-ssh"; exit 1; fi
+            userdel x
             groupdel eeploi-ssh
             if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed without eeploi-ssh"; exit 1; fi
             bash /root/ssh-step
@@ -913,7 +916,7 @@ jobs:
             usermod -g deploy deploy; groupdel other
             echo "Bogus yes" > /etc/ssh/sshd_config.d/00-aaa.conf
             if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with a config sshd refuses"; exit 1; fi
-            grep -qxF "sshd refuses the new config, SSH is as it was" /root/out
+            grep -qxF "sshd refuses the new config, the SSH config is as it was" /root/out
             cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
             [ ! -e /etc/ssh/sshd_config.d/00-eeploi.conf.prev ]
             rm /etc/ssh/sshd_config.d/00-aaa.conf
