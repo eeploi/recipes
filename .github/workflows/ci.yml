@@ -915,9 +915,8 @@ jobs:
             if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with a config sshd refuses"; exit 1; fi
             grep -qxF "sshd refuses the new config, SSH is as it was" /root/out
             cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
-            [ ! -e /etc/ssh/sshd_config.d/00-eeploi.conf.old ]
+            [ ! -e /etc/ssh/sshd_config.d/00-eeploi.conf.prev ]
             rm /etc/ssh/sshd_config.d/00-aaa.conf
-            sshd -t
             bash /root/ssh-check'
 
       # PHP-FPM's stock [www] pool listens on a socket only root may open, and step 2's check passes.

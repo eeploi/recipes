@@ -18,10 +18,10 @@ mv -f "$SSH_MODULI_TMP" /etc/ssh/eeploi-moduli
 # D-3: local forwarding stays, for database tunnels.
 # D-31: the sudo group logs in too, for the owner's admin user.
 # D-4: NIST curves, SHA-1 and ECDSA removed from the defaults; user keys left alone.
-# The config before stays aside until sshd takes the new one, and comes back when it doesn't.
+# The config before stays aside until sshd takes the new one, and comes back when it doesn't. One
+# left aside by a run that was cut off is that config, so it stays (as step 6).
 SSHD_CONF=/etc/ssh/sshd_config.d/00-eeploi.conf
-rm -f "$SSHD_CONF.old"
-[ ! -f "$SSHD_CONF" ] || cp -p "$SSHD_CONF" "$SSHD_CONF.old"
+[ -f "$SSHD_CONF.prev" ] || [ ! -f "$SSHD_CONF" ] || cp -a "$SSHD_CONF" "$SSHD_CONF.prev"
 cat > "$SSHD_CONF" <<SSHD
 Port $SSH_PORT
 PermitRootLogin no
@@ -45,10 +45,10 @@ HostKey /etc/ssh/ssh_host_ed25519_key
 HostKey /etc/ssh/ssh_host_rsa_key
 SSHD
 if ! sshd -t; then
-  if [ -f "$SSHD_CONF.old" ]; then mv -f "$SSHD_CONF.old" "$SSHD_CONF"; else rm -f "$SSHD_CONF"; fi
+  if [ -f "$SSHD_CONF.prev" ]; then mv -f "$SSHD_CONF.prev" "$SSHD_CONF"; else rm -f "$SSHD_CONF"; fi
   echo 'sshd refuses the new config, SSH is as it was' >&2; exit 1
 fi
-rm -f "$SSHD_CONF.old"
+rm -f "$SSHD_CONF.prev"
 # Ubuntu's sshd-socket-generator writes ssh.socket's addresses from the Port above, on IPv4 and
 # IPv6. Without it, both addresses are written here: a bare port binds IPv6 only, since
 # ssh.socket sets BindIPv6Only=ipv6-only.

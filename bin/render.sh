@@ -46,8 +46,11 @@ render() {
       -e 's/\{report_url\}/https:\/\/eeploi.example\/report/g' \
       -e 's/\{ranges\}/192.0.2.0\/24 198.51.100.0\/24/g; s/\{database\}/mariadb-server/g; s/\{npm\}/11.21.3/g' \
       -e 's/\{helper_path\}/\/usr\/local\/sbin\/eeploi-helper/g; s/\{codename\}/resolute/g' \
-      -e 's/\{trusted_ips\}/203.0.113.10 2001:db8::10\/128/g' -e "s#\\{admin_user\\}#$admin_user#g" \
-      -e "s#\\{admin_key\\}#$admin_key#g" -e "s#\\{admin_hash\\}#$admin_hash#g")
+      -e 's/\{trusted_ips\}/203.0.113.10 2001:db8::10\/128/g')
+    # Data, put in as it is: no sed, so no character in a key or hash means anything.
+    out=${out//'{admin_user}'/"$admin_user"}
+    out=${out//'{admin_key}'/"$admin_key"}
+    out=${out//'{admin_hash}'/"$admin_hash"}
   fi
   printf '%s\n' "$out"
   # A {name} left over is a value this script doesn't know. ${name} and $x{name} are bash.

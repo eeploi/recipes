@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests step 4's admin user (first-boot/04-admin-user.sh) and its check on the CI server, as root,
+# Tests step 4's admin user (first-boot/04-admin-user.sh), which has no check, on the CI server, as root,
 # after step 4's SSH config (port 10022) and the deploy user's key (/root/ci-key). For CI only.
 # - Each bad value (name, key, hash, or only some of the three) stops the step with "No admin user
 #   made:", never prints the value, and leaves /etc as it was.
@@ -8,7 +8,7 @@
 #   as given (a comment with shell in it stays text), the record. A second run changes nothing.
 # - The admin user logs in with its key; sudo asks for its password and takes it. The deploy user
 #   still logs in; a user in eeploi-ssh does; a user in none of the groups doesn't.
-# - The fingerprint's default-user skips the admin user. The step has no check (D-31).
+# - The fingerprint's default-user skips the admin user (D-31).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=bin/helper-env.sh
@@ -18,10 +18,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "admin user: $1" >&2; exit 1; }
 
-# The step with the three values put in as given, as eeploi renders them: data, not bash.
+# The step as the helper's values leave it: only the three admin values are left over. render puts
+# them in as given, as eeploi renders them: data, not bash.
+if template=$(bin/render.sh --step first-boot/04-admin-user.sh 2> "$tmp/left"); then fail "nothing left to fill"; fi
+[ "$(sed 's/.*: //' "$tmp/left" | paste -sd' ')" = '{admin_user} is not replaced {admin_key} is not replaced {admin_hash} is not replaced' ] \
+  || { cat "$tmp/left"; fail "the step does not render"; }
 render() {
-  local s
-  s=$(bin/render.sh --step first-boot/04-admin-user.sh 2> /dev/null || true)
+  local s=$template
   s=${s//'{admin_user}'/"$1"}
   s=${s//'{admin_key}'/"$2"}
   s=${s//'{admin_hash}'/"$3"}
@@ -39,21 +42,24 @@ rsa2048=$(key rsa 2048)
 hash6=$(openssl passwd -6 secret)
 plain=secret
 
-# stops NAME KEY HASH: the step fails with its own error, shows no value, and /etc is as it was.
+# unchanged WHAT: /etc and the services as in $tmp/before, or the difference and a failure.
+unchanged() { state > "$tmp/after"; diff "$tmp/before" "$tmp/after" || fail "/etc changed $1"; }
+
+# stops NAME KEY HASH: the step fails with its own error, shows no value, and /etc is as it was
+# ($tmp/before, taken once: none of these writes anything).
 stops() {
   render "$@"
-  state > "$tmp/before"
   if as_helper "$tmp/step" > "$tmp/out" 2>&1; then cat "$tmp/out"; fail "the step passed with [$1] [$2] [$3]"; fi
   grep -q '^No admin user made: ' "$tmp/out" || { cat "$tmp/out"; fail "the step failed otherwise with [$1] [$2] [$3]"; }
   # The key and the hash, and a name too long to be a word of the errors.
   for value in "${2#* }" "$3" "$(if [ ${#1} -ge 8 ]; then echo "$1"; fi)"; do
     [ ${#value} -lt 4 ] || ! grep -qF -- "$value" "$tmp/out" || fail "the error shows a value: [$value]"
   done
-  state > "$tmp/after"
-  cmp -s "$tmp/before" "$tmp/after" || { diff "$tmp/before" "$tmp/after" || true; fail "/etc changed with [$1] [$2] [$3]"; }
+  unchanged "with [$1] [$2] [$3]"
 }
 
 [ ! -e /etc/eeploi/admin-user ] || fail "a record before the test"
+state > "$tmp/before"
 
 # Only some of the three.
 stops owner '' ''
@@ -92,11 +98,9 @@ stops owner "$ed" "${hash6%?}"
 
 # No values: no admin user, nothing changed.
 render '' '' ''
-state > "$tmp/before"
 as_helper "$tmp/step" > "$tmp/out" 2>&1 || { cat "$tmp/out"; fail "the step failed without values"; }
 grep -qxF 'No admin user' "$tmp/out" || { cat "$tmp/out"; fail "no 'No admin user'"; }
-state > "$tmp/after"
-cmp -s "$tmp/before" "$tmp/after" || fail "/etc changed without values"
+unchanged "without values"
 
 # The other key types are taken (each in a fresh step, then removed again).
 for good in "$ec256" "$rsa3072"; do
@@ -125,8 +129,7 @@ as_helper "$tmp/step" || fail "the step failed with good values"
 state > "$tmp/before"
 as_helper "$tmp/step" > "$tmp/out" 2>&1 || { cat "$tmp/out"; fail "the second run failed"; }
 grep -qxF 'The admin user is there, nothing changed' "$tmp/out" || { cat "$tmp/out"; fail "the second run did something"; }
-state > "$tmp/after"
-cmp -s "$tmp/before" "$tmp/after" || fail "/etc changed on a second run"
+unchanged "on a second run"
 
 # Logins: the admin user with its key, sudo with its password only. The deploy user still logs in.
 login "$tmp/ed25519" owner true || fail "the admin user can't log in"
