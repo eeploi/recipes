@@ -869,8 +869,11 @@ jobs:
       # first (a NIST curve, SHA-1 or the ECDSA host key back among them, or the post-quantum key
       # exchange not first), on a modulus under 3072 bits and on another mode of eeploi's moduli file.
       # Logins: the check fails on AllowUsers (the deploy user's too), on other AllowGroups, with a
-      # member in eeploi-ssh and without that group, which the step makes again. The step stops, SSH as it was, when
-      # the deploy user has no group of its own name, and puts the config back when sshd refuses it.
+      # member in eeploi-ssh and without that group, which the step makes again; on another member
+      # of the deploy group or a user whose main group it is (the deploy user as its member passes);
+      # on a 00-eeploi.conf.prev left aside. The step stops, SSH as it was, when the deploy user has
+      # no group of its own name, and puts the config back, the old eeploi.conf kept, when sshd
+      # refuses it.
       - name: server, the SSH check
         run: |
           docker exec server bash -euc '
@@ -905,6 +908,19 @@ jobs:
             useradd -M -N -g eeploi-ssh -s /usr/sbin/nologin x
             if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a user of group eeploi-ssh"; exit 1; fi
             userdel x
+            gpasswd -a deploy deploy > /dev/null
+            bash /root/ssh-check
+            gpasswd -d deploy deploy > /dev/null
+            useradd -M -N -s /usr/sbin/nologin x
+            gpasswd -a x deploy > /dev/null
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with another member in the deploy group"; exit 1; fi
+            gpasswd -d x deploy > /dev/null
+            usermod -g deploy x
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a user of group deploy"; exit 1; fi
+            userdel x
+            touch /etc/ssh/sshd_config.d/00-eeploi.conf.prev
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a config left aside"; exit 1; fi
+            rm /etc/ssh/sshd_config.d/00-eeploi.conf.prev
             groupdel eeploi-ssh
             if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed without eeploi-ssh"; exit 1; fi
             bash /root/ssh-step
@@ -915,11 +931,16 @@ jobs:
             grep -qxF "the deploy user is in no group of its own name, SSH is as it was" /root/out
             usermod -g deploy deploy; groupdel other
             echo "Bogus yes" > /etc/ssh/sshd_config.d/00-aaa.conf
+            echo "# an old eeploi config" > /etc/ssh/sshd_config.d/eeploi.conf
             if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with a config sshd refuses"; exit 1; fi
             grep -qxF "sshd refuses the new config, the SSH config is as it was" /root/out
             cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
             [ ! -e /etc/ssh/sshd_config.d/00-eeploi.conf.prev ]
+            [ -f /etc/ssh/sshd_config.d/eeploi.conf ]
             rm /etc/ssh/sshd_config.d/00-aaa.conf
+            bash /root/ssh-step
+            [ ! -e /etc/ssh/sshd_config.d/eeploi.conf ]
+            cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
             bash /root/ssh-check'
 
       # PHP-FPM's stock [www] pool listens on a socket only root may open, and step 2's check passes.

@@ -12,16 +12,32 @@ admin_user=${admin_user#user} admin_key=${admin_key#key} admin_hash=${admin_hash
 admin_user=${admin_user# } admin_key=${admin_key# } admin_hash=${admin_hash# }
 admin_fail() { echo "No admin user made: $1" >&2; exit 1; }
 admin_record=/etc/eeploi/admin-user
+admin_known=''
+if [ -f "$admin_record" ] && [ ! -L "$admin_record" ]; then admin_known=$(cat "$admin_record"); fi
+# D-31: sudo logs in over SSH, so first, also without values: nobody in sudo but the user this step
+# made, and nobody's main group (no sudo user an image brings).
+admin_sudo=$(getent group sudo) || admin_fail 'there is no sudo group'
+[ -z "${admin_sudo##*:}" ] || [ "${admin_sudo##*:}" = "$admin_known" ] || admin_fail 'the sudo group has members'
+! awk -F: -v g="$(cut -d: -f3 <<< "$admin_sudo")" '$4 == g { f = 1 } END { exit !f }' /etc/passwd \
+  || admin_fail 'sudo is a user'\''s main group'
 if [ -z "$admin_user$admin_key$admin_hash" ]; then
   echo 'No admin user'
-elif [ -f "$admin_record" ] && [ ! -L "$admin_record" ] && [ "$(cat "$admin_record")" = "$admin_user" ] && id "$admin_user" > /dev/null 2>&1; then
+elif [ -n "$admin_known" ] && [ "$admin_known" = "$admin_user" ] && id "$admin_user" > /dev/null 2>&1; then
   echo 'The admin user is there, nothing changed'
 else
   # A function only to match byte by byte (LC_ALL=C) here, not in the steps after it.
   admin_check() {
     local LC_ALL=C admin_fp
     [[ -n $admin_user && -n $admin_key && -n $admin_hash ]] || admin_fail 'a name, a key and a password hash, all three or none'
-    [[ $admin_user =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || admin_fail 'the name is lowercase, a letter first, at most 32 characters'
+    # No _, so never a site user's name.
+    [[ $admin_user =~ ^[a-z][a-z0-9-]{0,31}$ ]] || admin_fail 'the name is lowercase letters, digits and -, a letter first, at most 32 characters'
+    # The names the helper keeps (its RESERVED_USERS and RESERVED_GROUPS), the panels' homes among them.
+    case $admin_user in
+      root | eeploi | ploi | forge | ubuntu | www-data | postgres | mysql | redis | nobody | nogroup | admin | wheel | sudo | adm \
+        | staff | shadow | disk | kmem | tty | utmp | crontab | docker | lxd | incus | incus-admin | libvirt | libvirt-qemu | kvm \
+        | video | render | input | sgx | systemd-journal | systemd-network | lpadmin | sambashare | operator | daemon | bin | sys \
+        | backup | syslog | ssl-cert) admin_fail 'that name is reserved' ;;
+    esac
     # root and the deploy user among them.
     if getent passwd "$admin_user" > /dev/null || getent group "$admin_user" > /dev/null; then admin_fail 'a user or group of that name exists'; fi
     # One key line, its type first: no options in front, and no newline or other control character.
@@ -40,6 +56,8 @@ else
   }
   admin_check
   useradd -m -s /bin/bash -U -G sudo "$admin_user"
+  # Not the image's HOME_MODE: no other user lists the owner's home.
+  chmod 750 "/home/$admin_user"
   printf '%s:%s\n' "$admin_user" "$admin_hash" | chpasswd -e
   install -d -m 700 -o "$admin_user" -g "$admin_user" "/home/$admin_user/.ssh"
   install -m 600 -o "$admin_user" -g "$admin_user" /dev/stdin "/home/$admin_user/.ssh/authorized_keys" <<< "$admin_key"

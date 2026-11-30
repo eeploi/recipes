@@ -7,7 +7,6 @@ STEP='4. SSH'
 [[ " $(id -nG "$DEPLOY_USER") " == *" $DEPLOY_USER "* ]] \
   || { echo 'the deploy user is in no group of its own name, SSH is as it was' >&2; exit 1; }
 getent group eeploi-ssh > /dev/null || groupadd -r eeploi-ssh
-rm -f /etc/ssh/sshd_config.d/eeploi.conf
 # Diffie-Hellman groups of 3072 bits and up only (the moduli file counts 3071), in a file of our
 # own: /etc/ssh/moduli is the package's, and a changed one would hold back its security updates.
 SSH_MODULI_TMP=$(mktemp /etc/ssh/.eeploi-moduli.XXXXXX)
@@ -48,7 +47,7 @@ if ! sshd -t; then
   if [ -f "$SSHD_CONF.prev" ]; then mv -f "$SSHD_CONF.prev" "$SSHD_CONF"; else rm -f "$SSHD_CONF"; fi
   echo 'sshd refuses the new config, the SSH config is as it was' >&2; exit 1
 fi
-rm -f "$SSHD_CONF.prev"
+rm -f "$SSHD_CONF.prev" /etc/ssh/sshd_config.d/eeploi.conf
 # Ubuntu's sshd-socket-generator writes ssh.socket's addresses from the Port above, on IPv4 and
 # IPv6. Without it, both addresses are written here: a bare port binds IPv6 only, since
 # ssh.socket sets BindIPv6Only=ipv6-only.

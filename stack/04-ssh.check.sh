@@ -5,14 +5,22 @@ sshd -t
 # D-11: sshd -T reads the config on disk, not the running sshd.
 ssh_settings=$(sshd -T)
 [ "$(grep '^port ' <<< "$ssh_settings")" = "port $SSH_PORT" ]
-# Who may log in: the deploy user's group, sudo and eeploi-ssh, which exists and is empty; no AllowUsers.
-# sshd -T prints one line per group.
+# Who may log in: the deploy user's group, sudo and eeploi-ssh; no AllowUsers. sshd -T prints one
+# line per group.
 [ "$(grep -E '^allow(users|groups) ' <<< "$ssh_settings" | paste -sd' ')" = "allowgroups $DEPLOY_USER allowgroups sudo allowgroups eeploi-ssh" ] \
   || { echo "sshd -T: not allowgroups $DEPLOY_USER sudo eeploi-ssh only" >&2; exit 1; }
-ssh_group=$(getent group eeploi-ssh) || { echo 'no eeploi-ssh group' >&2; exit 1; }
-ssh_gid=$(cut -d: -f3 <<< "$ssh_group")
-[ -z "${ssh_group##*:}" ] || { echo 'eeploi-ssh has members' >&2; exit 1; }
-! cut -d: -f4 /etc/passwd | grep -qxF "$ssh_gid" || { echo 'eeploi-ssh is a user'\''s group' >&2; exit 1; }
+# ssh_group GROUP USER: GROUP exists, has no member but USER (if any) and is no other user's main group.
+ssh_group() {
+  local group
+  group=$(getent group "$1") || { echo "no $1 group" >&2; exit 1; }
+  [ -z "${group##*:}" ] || [ "${group##*:}" = "$2" ] || { echo "$1 has members" >&2; exit 1; }
+  ! awk -F: -v g="$(cut -d: -f3 <<< "$group")" -v u="$2" '$4 == g && $1 != u { f = 1 } END { exit !f }' /etc/passwd \
+    || { echo "$1 is another user's main group" >&2; exit 1; }
+}
+ssh_group eeploi-ssh ''
+ssh_group "$DEPLOY_USER" "$DEPLOY_USER"
+# A config the step left aside is gone once sshd took the new one.
+[ ! -e /etc/ssh/sshd_config.d/00-eeploi.conf.prev ] || { echo '00-eeploi.conf: an old file is left aside' >&2; exit 1; }
 for setting in 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no' \
   'pubkeyauthentication yes' 'maxauthtries 3' 'logingracetime 20' 'maxstartups 10:30:60' \
   'x11forwarding no' 'allowagentforwarding no' 'allowtcpforwarding local' 'allowstreamlocalforwarding local' \
