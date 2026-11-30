@@ -12,6 +12,7 @@ ubuntu-26.04/01-packages.sh
 stack/02-deploy-user.sh
 stack/03-sudo.sh
 stack/04-ssh.sh
+first-boot/04-admin-user.sh
 stack/05-firewall.sh
 stack/06-fail2ban.sh
 stack/06-fail2ban-trusted.sh

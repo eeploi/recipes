@@ -265,3 +265,12 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Why:** found in a real reboot, not in CI, which doesn't reboot: UFW applies its own sysctl file at boot, after `systemd-sysctl` has read `/etc/sysctl.d/60-eeploi-network.conf`, and Ubuntu's file sets both keys to `0`. Before the reboot step 7 runs after step 5, so its values held; after the reboot UFW's won, and step 7's check failed. The redirect settings in that file are `0`, as eeploi's, so only `log_martians` differed. Martians stay logged, as decided with the kernel hardening (#24).
 - **Accepted:** a change Ubuntu makes to `/etc/ufw/sysctl.conf` is not taken (the file's `.dpkg-dist` sits next to it). CI applies UFW's file after `systemd-sysctl` to stand in for the boot order; the proof is the next real reboot.
 - **Where:** `stack/07-updates.sh`, `stack/07-updates.check.sh`, `.github/workflows/ci.yml`
+
+## D-31: The owner's admin user has sudo and a key without options
+
+- **Kind:** decision
+- **Decided:** 2026-11-30
+- **What:** at the first boot, a server can get one admin user for its owner, from three values in the user data: a name, the owner's public key and a password hash, made and hashed in the owner's browser. The user is in `sudo`, and `sudo` asks for that password. Its one key line has no options (no `restrict`). SSH lets in the `sudo` group (step 4, `AllowGroups`). eeploi never logs in as that user, and nothing after the first boot touches it, the `sudo` group or sudoers. The step writes `/etc/eeploi/admin-user` with the name; its check tests only that this user is there and in `sudo`.
+- **Why:** developers expect `sudo` on their own server, and do by hand what eeploi has no feature for (a PHP extension, a package). The owner gets root the way a cloud provider gives it: their own key, put on once. The user needs a terminal and local tunnels, and with `sudo` could remove any key option anyway; step 4's own limits apply to it. Root login over SSH stays closed.
+- **Accepted:** the owner can change anything on the server as root, eeploi's own config included; a check that fails after that is the owner's change, not drift. Any member of `sudo` with a key may log in over SSH. The check doesn't test the key or the password, which the owner may change.
+- **Where:** `first-boot/04-admin-user.sh`, `stack/04-ssh.sh`

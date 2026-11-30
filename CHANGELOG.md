@@ -6,6 +6,14 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+### Added
+
+- `first-boot/04-admin-user.sh` and its check: a new server can get one admin user for its owner, from three values in the user data (`{admin_user}`, `{admin_key}`, `{admin_hash}`): a home and bash, in `sudo`, the password from its hash, and the one public key without options. The step checks all three before it writes anything (the name, the key's type and size, a SHA-512 or yescrypt hash) and stops the first boot on a bad one; all three empty is no admin user. The check reads `/etc/eeploi/admin-user`; without it there is nothing to check (D-31, #90).
+
+### Changed
+
+- Step 4 lets in the groups of the deploy user, `sudo` and `eeploi-ssh` (`AllowGroups`), instead of the deploy user only (`AllowUsers`), and makes the `eeploi-ssh` group, empty. It stops before any change when the deploy user has no group of its own name, and puts the config before back when `sshd -t` refuses the new one. Its check needs that `AllowGroups` line, no `AllowUsers`, and the group (#90).
+
 ## 0.9.0
 
 ### Changed

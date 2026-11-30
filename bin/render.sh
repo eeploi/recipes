@@ -5,6 +5,8 @@
 # {php_source}, which gets php-source.sh, as for any other PHP than Ubuntu's, and {real_ip}, which
 # gets one Cloudflare range line, with a documentation range. {trusted_ips} gets two documentation
 # addresses, IPv4 and IPv6.
+# {admin_user}, {admin_key} and {admin_hash} get an example admin user (owner), its throwaway public
+# key and the SHA-512 hash of "password".
 # RENDER_PHP sets the PHP version, 8.4 by default; Ubuntu 26.04's own, 8.5, leaves out
 # php-source.sh, as eeploi does.
 # Usage: bin/render.sh [--no-first-boot | --checks | --step FILE | --check FILE]
@@ -25,6 +27,11 @@ php=${RENDER_PHP:-8.4}
 php_source=ubuntu-26.04/php-source.sh
 [ "$php" != 8.5 ] || php_source=/dev/null
 
+admin_user=owner
+admin_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIEmC/f+J4ZMdKp4Jy37bThWozo62Xuw9SsDXSxvbt3E owner@laptop.example'
+# shellcheck disable=SC2016 # a crypt hash, not an expansion
+admin_hash='$6$exampleexample$Ox2TRf0.q3KVDMIFVBE4dniCf5I4OV7qOoQtxlUuWEQJD/CxHjmmU0LqZ8BY.ytqoNvVpOQc.zPxLujzP4ut6/'
+
 # The values the helper fills on a live server, the only ones in --step. bin/check-layout.sh
 # renders each always step with --step, so this is the one list of them.
 helper_values="s/\{user\}/deploy/g; s/\{port\}/10022/g; s/\{php\}/$php/g; s/\{version\}/26.04/g; s/\{name\}/shop.example/g"
@@ -39,7 +46,8 @@ render() {
       -e 's/\{report_url\}/https:\/\/eeploi.example\/report/g' \
       -e 's/\{ranges\}/192.0.2.0\/24 198.51.100.0\/24/g; s/\{database\}/mariadb-server/g; s/\{npm\}/11.21.3/g' \
       -e 's/\{helper_path\}/\/usr\/local\/sbin\/eeploi-helper/g; s/\{codename\}/resolute/g' \
-      -e 's/\{trusted_ips\}/203.0.113.10 2001:db8::10\/128/g')
+      -e 's/\{trusted_ips\}/203.0.113.10 2001:db8::10\/128/g' -e "s#\\{admin_user\\}#$admin_user#g" \
+      -e "s#\\{admin_key\\}#$admin_key#g" -e "s#\\{admin_hash\\}#$admin_hash#g")
   fi
   printf '%s\n' "$out"
   # A {name} left over is a value this script doesn't know. ${name} and $x{name} are bash.

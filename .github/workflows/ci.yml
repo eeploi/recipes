@@ -867,6 +867,9 @@ jobs:
       # check passes. Then the check fails on each setting turned back in a drop-in that sorts
       # first (a NIST curve, SHA-1 or the ECDSA host key back among them, or the post-quantum key
       # exchange not first), on a modulus under 3072 bits and on another mode of eeploi's moduli file.
+      # Logins: the check fails on AllowUsers (the deploy user's too), on other AllowGroups and
+      # without the eeploi-ssh group, which the step makes again. The step stops, SSH as it was, when
+      # the deploy user has no group of its own name, and puts the config back when sshd refuses it.
       - name: server, the SSH check
         run: |
           docker exec server bash -euc '
@@ -879,7 +882,7 @@ jobs:
             cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
             bash /root/ssh-check
             for line in "Port 10023" "PermitRootLogin yes" "PasswordAuthentication yes" "KbdInteractiveAuthentication yes" \
-              "PubkeyAuthentication no" "AllowUsers other" "MaxAuthTries 6" "LoginGraceTime 120" "MaxStartups 100" "X11Forwarding yes" \
+              "PubkeyAuthentication no" "AllowUsers other" "AllowUsers deploy" "AllowGroups other" "MaxAuthTries 6" "LoginGraceTime 120" "MaxStartups 100" "X11Forwarding yes" \
               "AllowAgentForwarding yes" "AllowTcpForwarding yes" "AllowStreamLocalForwarding yes" "PermitTunnel yes" \
               "ModuliFile /etc/ssh/moduli" "KexAlgorithms +ecdh-sha2-nistp256" "KexAlgorithms sntrup761x25519-sha512,mlkem768x25519-sha256" \
               "MACs +hmac-sha1-etm@openssh.com" "HostKeyAlgorithms +ecdsa-sha2-nistp256" "HostKey /etc/ssh/ssh_host_ecdsa_key"; do
@@ -894,6 +897,23 @@ jobs:
             chmod 600 /etc/ssh/eeploi-moduli
             if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with moduli 0600"; exit 1; fi
             chmod 644 /etc/ssh/eeploi-moduli
+            bash /root/ssh-check
+            groupdel eeploi-ssh
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed without eeploi-ssh"; exit 1; fi
+            bash /root/ssh-step
+            cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
+            bash /root/ssh-check
+            groupadd other; usermod -g other deploy
+            if bash /root/ssh-step 2> /root/out; then echo "step 4 passed without the deploy group"; exit 1; fi
+            grep -qxF "the deploy user is in no group of its own name, SSH is as it was" /root/out
+            usermod -g deploy deploy; groupdel other
+            echo "Bogus yes" > /etc/ssh/sshd_config.d/00-aaa.conf
+            if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with a config sshd refuses"; exit 1; fi
+            grep -qxF "sshd refuses the new config, SSH is as it was" /root/out
+            cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
+            [ ! -e /etc/ssh/sshd_config.d/00-eeploi.conf.old ]
+            rm /etc/ssh/sshd_config.d/00-aaa.conf
+            sshd -t
             bash /root/ssh-check'
 
       # PHP-FPM's stock [www] pool listens on a socket only root may open, and step 2's check passes.
@@ -1001,6 +1021,14 @@ jobs:
             ssh -i /root/ci-key -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/known_hosts \
               -p 10022 deploy@127.0.0.1 true
             ssh-keygen -F "[127.0.0.1]:10022" -f /root/known_hosts | grep -q ssh-ed25519'
+
+      # Step 4's admin user (bin/test-admin-user.sh): each bad name, key or hash stops the step with
+      # its own error, no value in it, /etc as it was; no values, no admin user; good values make
+      # the user, a second run changes nothing; it logs in with its key and sudo asks its password;
+      # the deploy user and a user in eeploi-ssh log in, a user in no group doesn't; the check
+      # fails with the user out of sudo.
+      - name: server, the admin user
+        run: docker exec server bin/test-admin-user.sh
 
       # The probes on the whole server, with secrets planted where a probe reads and an IP banned:
       # none of them shows, the lines expected do, and a probe that leaks, writes to /etc or to

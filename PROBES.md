@@ -35,7 +35,7 @@ port 10022
 permitrootlogin no
 passwordauthentication no
 maxauthtries 3
-allowusers deploy
+allowgroups deploy sudo eeploi-ssh
 ```
 
 Grouped lines carry their group first in the value: the server block's number (`server`), the PHP version and pool (`pool`), the cluster (`cluster`), the jail (`jail`).

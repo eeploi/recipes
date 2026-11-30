@@ -5,7 +5,10 @@ sshd -t
 # D-11: sshd -T reads the config on disk, not the running sshd.
 ssh_settings=$(sshd -T)
 [ "$(grep '^port ' <<< "$ssh_settings")" = "port $SSH_PORT" ]
-[ "$(grep '^allowusers ' <<< "$ssh_settings")" = "allowusers $DEPLOY_USER" ]
+# Who may log in: the deploy user's group, sudo and eeploi-ssh, which exists; no AllowUsers.
+[ "$(grep -E '^allow(users|groups) ' <<< "$ssh_settings")" = "allowgroups $DEPLOY_USER sudo eeploi-ssh" ] \
+  || { echo "sshd -T: not allowgroups $DEPLOY_USER sudo eeploi-ssh only" >&2; exit 1; }
+getent group eeploi-ssh > /dev/null
 for setting in 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no' \
   'pubkeyauthentication yes' 'maxauthtries 3' 'logingracetime 20' 'maxstartups 10:30:60' \
   'x11forwarding no' 'allowagentforwarding no' 'allowtcpforwarding local' 'allowstreamlocalforwarding local' \
