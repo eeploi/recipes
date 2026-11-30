@@ -33,7 +33,7 @@ render() {
 login() { ssh -i "$1" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   -p 10022 "$2@127.0.0.1" "${@:3}"; }
 
-key() { ssh-keygen -q -t "$1" ${2:+-b "$2"} -N '' -C test -f "$tmp/$1$2" && cat "$tmp/$1$2.pub"; }
+key() { local f=$tmp/$1${2:-}; ssh-keygen -q -t "$1" ${2:+-b "$2"} -N '' -C test -f "$f" && cat "$f.pub"; }
 ed=$(key ed25519)
 ec256=$(key ecdsa 256)
 ec384=$(key ecdsa 384)
@@ -111,7 +111,8 @@ unchanged "without values"
 for good in "$ec256" "$rsa3072"; do
   render other "$good" "$hash6"
   as_helper "$tmp/step" > /dev/null || fail "the step refused ${good%% *}"
-  userdel -r other 2> /dev/null
+  userdel -r other 2> /dev/null || true # a warning on the missing mail spool
+  ! id other > /dev/null 2>&1 || fail "other is still there"
   rm /etc/eeploi/admin-user
 done
 
@@ -148,7 +149,8 @@ install -m 600 -o stranger -g stranger "$tmp/ed25519.pub" /home/stranger/.ssh/au
 if login "$tmp/ed25519" stranger true 2> /dev/null; then fail "a user in none of the groups logs in"; fi
 gpasswd -a stranger eeploi-ssh > /dev/null
 login "$tmp/ed25519" stranger true || fail "a user in eeploi-ssh can't log in"
-userdel -r stranger 2> /dev/null
+userdel -r stranger 2> /dev/null || true
+! id stranger > /dev/null 2>&1 || fail "stranger is still there"
 [ -z "$(getent group eeploi-ssh | cut -d: -f4)" ] || fail "eeploi-ssh is not empty again"
 
 echo "admin user ok"
