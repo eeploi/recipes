@@ -42,8 +42,8 @@ Each step sets `STEP` to its number and name, so a failure reports the step it f
 | 1 | `ubuntu-26.04/01-packages.sh` | nginx, PHP, Node, Redis, Supervisor, the database, Composer and a pinned npm, without Ubuntu's `globalignorefile` and its update notice |
 | 2 | `stack/02-deploy-user.sh` | The deploy user, with eeploi's key only; cron and at for root and that user only; PHP-FPM's stock `[www]` pool closed (on demand, two workers, a socket only root may open), no `X-Powered-By` header, no session upload progress |
 | 3 | `stack/03-sudo.sh` | eeploi-helper and its one sudo rule |
-| 4 | `stack/04-ssh.sh` | SSH on its own port, keys only, no root login, logins only for the groups of the deploy user, `sudo` and `eeploi-ssh` (made empty here, for site users' keys later), three tries, no forwarding but local (`ssh -L`, TCP and Unix sockets), Diffie-Hellman groups of 3072 bits and up (in `/etc/ssh/eeploi-moduli`), no NIST curves or SHA-1 offered, host keys ed25519 and RSA |
-| 4 | `first-boot/04-admin-user.sh` | The owner's admin user, when the user data has one (`{admin_user}`, `{admin_key}`, `{admin_hash}`): a home and bash, in `sudo` (which asks for its password), the password from a SHA-512 or yescrypt hash, and the one public key (ed25519, ECDSA P-256 or RSA of 3072 bits and up) without options. All three values are checked before anything is written; none is no admin user. Records the name in `/etc/eeploi/admin-user` (D-31) |
+| 4 | `stack/04-ssh.sh` | SSH on its own port, keys only, no root login, logins only for the groups of the deploy user, `sudo` and `eeploi-ssh` (made here, and its check needs it empty: for site users' keys later), three tries, no forwarding but local (`ssh -L`, TCP and Unix sockets), Diffie-Hellman groups of 3072 bits and up (in `/etc/ssh/eeploi-moduli`), no NIST curves or SHA-1 offered, host keys ed25519 and RSA |
+| 4 | `first-boot/04-admin-user.sh` | The owner's admin user, when the user data has one (`{admin_user}`, `{admin_key}`, `{admin_hash}`): a home and bash, in `sudo` (which asks for its password), the password from a SHA-512 or yescrypt hash, and the one public key (ed25519, ECDSA P-256 or RSA of 3072 bits and up) without options. All three values are checked before anything is written; none is no admin user. Records the name in `/etc/eeploi/admin-user` and verifies the user once; no check, as the user is the owner's after the first boot (D-31) |
 | 5 | `stack/05-firewall.sh` | UFW: SSH, and HTTPS from Cloudflare only |
 | 6 | `stack/06-fail2ban.sh` | fail2ban for SSH: bans of 1 hour that double with each new ban within a day (capped at a week), and the recidive jail (five bans in a day: every port, a week); taken at once by a running fail2ban; the old jail stays when fail2ban refuses the new one |
 | 6 | `stack/06-fail2ban-trusted.sh` | eeploi's own addresses, one each, never banned by any jail (`/etc/fail2ban/jail.d/eeploi-trusted.conf`); the old file stays when fail2ban refuses the new one |
@@ -110,7 +110,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   The settings SSH runs with, after every drop-in, are step 4's.
   nginx refuses the TLS handshake for an unknown host.
   The deploy user logs in with OpenSSH's client and a key, as eeploi does, and gets the ed25519 host key.
-  The admin user: a bad name, key or hash, or only some of the three, stops its step with nothing written; good values make it, and it logs in with its key and gets `sudo` with its password. Only the deploy user's group, `sudo` and `eeploi-ssh` log in.
+  The admin user: a bad name, key or hash, or only some of the three, stops its step with nothing written; good values make it, and it logs in with its key and gets `sudo` with its password. Only the deploy user's group, `sudo` and `eeploi-ssh` log in. The fingerprint doesn't count the admin user as an image's user.
   ssh-audit reports on SSH's crypto, a report only.
   Each probe, run twice as the helper runs it, leaves `/etc` the same, prints only `<key> <value>` lines and the lines expected, and never a secret planted in the config files, a banned IP or eeploi's own addresses.
   The helper's `server-report`, text and `--json`, run twice each through sudo as the deploy user with those secrets still planted, exits 0, says eeploi set the server up, runs every check `recipe-run` kept and each passes, runs every kept probe (`ok` or `not-installed`, no line refused), shows none of the secrets, and leaves `/etc` the same. After it, no planted secret is left in `/etc`. The text report goes to the job summary.
@@ -197,7 +197,7 @@ apt-mirror http://archive.ubuntu.com/ubuntu
 agent qemu-guest-agent
 ```
 
-`swap` is in kB. `default-user` is each user with a login and a regular UID, apart from the deploy user, or `none`. `agent` is a known provider agent, installed as a package or a snap.
+`swap` is in kB. `default-user` is each user with a login and a regular UID, apart from the deploy user and the owner's admin user (`/etc/eeploi/admin-user`), or `none`. `agent` is a known provider agent, installed as a package or a snap.
 
 ## Pinned copy
 

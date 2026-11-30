@@ -3,7 +3,8 @@
 #    for that password. The key line has no options. No values: no admin user. eeploi never logs in
 #    as this user, and nothing after the first boot touches it. Every value is checked before
 #    anything is written; an error never prints a value. /etc/eeploi/admin-user records the name,
-#    so a run again finds the user this step made and changes nothing.
+#    so a run again finds the user this step made and changes nothing. No check: the step verifies
+#    the user once; after the first boot it is the owner's (deleted, another key, out of sudo).
 # D-31: sudo, and a key line without options.
 STEP='4. Admin user'
 # The values as data, never as bash: a quoted here-document.
@@ -52,5 +53,8 @@ else
   mkdir -p /etc/eeploi
   printf '%s\n' "$admin_user" > "$admin_record"
   chmod 644 "$admin_record"
+  # Verified here, once: after the first boot the user is the owner's, and no check judges it.
+  [[ " $(id -nG "$admin_user") " == *' sudo '* ]] && [ "$(getent shadow "$admin_user" | cut -d: -f2)" = "$admin_hash" ] \
+    && [ "$(cat "/home/$admin_user/.ssh/authorized_keys")" = "$admin_key" ] || admin_fail 'the user is not as written'
   echo 'The admin user is made'
 fi

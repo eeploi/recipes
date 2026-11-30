@@ -8,7 +8,7 @@
 #   as given (a comment with shell in it stays text), the record. A second run changes nothing.
 # - The admin user logs in with its key; sudo asks for its password and takes it. The deploy user
 #   still logs in; a user in eeploi-ssh does; a user in none of the groups doesn't.
-# - The check passes without a record and with the user; it fails with the user out of sudo.
+# - The fingerprint's default-user skips the admin user. The step has no check (D-31).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=bin/helper-env.sh
@@ -27,7 +27,6 @@ render() {
   s=${s//'{admin_hash}'/"$3"}
   printf '%s\n' "$s" > "$tmp/step"
 }
-bin/render.sh --check first-boot/04-admin-user.sh > "$tmp/check"
 login() { ssh -i "$1" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   -p 10022 "$2@127.0.0.1" "${@:3}"; }
 
@@ -55,7 +54,6 @@ stops() {
 }
 
 [ ! -e /etc/eeploi/admin-user ] || fail "a record before the test"
-as_helper "$tmp/check" || fail "the check failed without a record"
 
 # Only some of the three.
 stops owner '' ''
@@ -121,7 +119,7 @@ as_helper "$tmp/step" || fail "the step failed with good values"
   || fail "the key's folder or file has another owner or mode"
 [ "$(stat -c '%F %U:%G %a' /etc/eeploi/admin-user)" = 'regular file root:root 644' ] || fail "the record"
 [ "$(cat /etc/eeploi/admin-user)" = owner ] || fail "the record names another user"
-as_helper "$tmp/check" || fail "the check failed with the user"
+! bash stack/fingerprint.sh | grep -qx 'default-user owner' || fail "the fingerprint shows the admin user as an image's user"
 
 # Again: nothing changed.
 state > "$tmp/before"
@@ -145,9 +143,4 @@ login "$tmp/ed25519" stranger true || fail "a user in eeploi-ssh can't log in"
 userdel -r stranger 2> /dev/null
 [ -z "$(getent group eeploi-ssh | cut -d: -f4)" ] || fail "eeploi-ssh is not empty again"
 
-# The check fails with the admin user out of sudo.
-gpasswd -q -d owner sudo
-if as_helper "$tmp/check" 2> /dev/null; then fail "the check passed with the user out of sudo"; fi
-gpasswd -q -a owner sudo
-as_helper "$tmp/check"
 echo "admin user ok"
