@@ -70,7 +70,11 @@ stops owner "$ed" ''
 stops Owner "$ed" "$hash6"
 stops 1owner "$ed" "$hash6"
 stops -owner "$ed" "$hash6"
-stops "o$(printf 'x%.0s' {1..32})" "$ed" "$hash6"
+stops ab "$ed" "$hash6"
+stops abcdefghijklm "$ed" "$hash6"
+stops owner1 "$ed" "$hash6"
+stops own-er "$ed" "$hash6"
+stops own_er "$ed" "$hash6"
 stops 'own er' "$ed" "$hash6"
 stops ' owner' "$ed" "$hash6"
 stops 'owner ' "$ed" "$hash6"
@@ -82,7 +86,7 @@ stops sudo "$ed" "$hash6"
 stops eeploi-ssh "$ed" "$hash6"
 stops shop_example "$ed" "$hash6"
 # The helper's reserved names, refused as such whether they exist here or not.
-for name in eeploi ploi forge ubuntu postgres mysql redis admin wheel adm docker lxd incus incus-admin libvirt kvm sgx ssl-cert; do
+for name in eeploi ploi forge ubuntu postgres mysql redis admin wheel adm docker lxd incus libvirt kvm sgx; do
   stops "$name" "$ed" "$hash6"
   grep -qxF 'No admin user made: that name is reserved' "$tmp/out" || { cat "$tmp/out"; fail "$name is not refused as reserved"; }
 done

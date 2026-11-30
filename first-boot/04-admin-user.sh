@@ -29,8 +29,8 @@ else
   admin_check() {
     local LC_ALL=C admin_fp
     [[ -n $admin_user && -n $admin_key && -n $admin_hash ]] || admin_fail 'a name, a key and a password hash, all three or none'
-    # No _, so never a site user's name.
-    [[ $admin_user =~ ^[a-z][a-z0-9-]{0,31}$ ]] || admin_fail 'the name is lowercase letters, digits and -, a letter first, at most 32 characters'
+    # Letters only, so never a site user's name (those have a _).
+    [[ $admin_user =~ ^[a-z]{3,12}$ ]] || admin_fail 'the name is 3 to 12 lowercase letters'
     # The names the helper keeps (its RESERVED_USERS and RESERVED_GROUPS), the panels' homes among them.
     case $admin_user in
       root | eeploi | ploi | forge | ubuntu | www-data | postgres | mysql | redis | nobody | nogroup | admin | wheel | sudo | adm \
