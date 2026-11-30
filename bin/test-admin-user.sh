@@ -111,7 +111,7 @@ unchanged "without values"
 for good in "$ec256" "$rsa3072"; do
   render other "$good" "$hash6"
   as_helper "$tmp/step" > /dev/null || fail "the step refused ${good%% *}"
-  userdel -r other 2> /dev/null || true # a warning on the missing mail spool
+  userdel -f -r other 2> /dev/null || true # -f: an SSH session may linger; a warning on the mail spool
   ! id other > /dev/null 2>&1 || fail "other is still there"
   rm /etc/eeploi/admin-user
 done
@@ -149,7 +149,7 @@ install -m 600 -o stranger -g stranger "$tmp/ed25519.pub" /home/stranger/.ssh/au
 if login "$tmp/ed25519" stranger true 2> /dev/null; then fail "a user in none of the groups logs in"; fi
 gpasswd -a stranger eeploi-ssh > /dev/null
 login "$tmp/ed25519" stranger true || fail "a user in eeploi-ssh can't log in"
-userdel -r stranger 2> /dev/null || true
+userdel -f -r stranger 2> /dev/null || true
 ! id stranger > /dev/null 2>&1 || fail "stranger is still there"
 [ -z "$(getent group eeploi-ssh | cut -d: -f4)" ] || fail "eeploi-ssh is not empty again"
 
