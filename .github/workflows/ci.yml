@@ -37,7 +37,8 @@ jobs:
 
       # bin/check-layout.sh: every file in ubuntu-*/steps has a path the helper takes (each part
       # [A-Za-z0-9_][A-Za-z0-9._-]*), exists and is no link; each step sets STEP=, has its check
-      # (but the two in NO_CHECK, first-boot/00-helper-download.sh and first-boot/11-report.sh),
+      # (but the three in NO_CHECK, first-boot/00-helper-download.sh, first-boot/04-admin-user.sh and
+      # first-boot/11-report.sh),
       # one marker in markers and a row in the README's step table; an always step holds no other
       # value than {user}, {port}, {php}, {version} and {name}; DECISIONS.md numbers its entries in
       # order, and every D-n a comment names is one of them.
@@ -729,6 +730,14 @@ jobs:
           echo "$changed"
           [ "$(grep -c '^>' <<< "$changed")" = 2 ]
 
+      # The admin step's reserved names are the helper's RESERVED_USERS and RESERVED_GROUPS, no more,
+      # no fewer.
+      - name: the admin step's reserved names, the helper's
+        run: |
+          diff <(sed -nE "s/^RESERVED_(USERS|GROUPS)='([^']*)'$/\2/p" "$RUNNER_TEMP/helper/eeploi-helper" | tr '|' '\n' | sort -u) \
+            <(sed -n '/case \$admin_user in/,/that name is reserved/p' first-boot/04-admin-user.sh \
+              | sed -e 's/case \$admin_user in//' -e 's/).*//' | tr -s ' |\\' '\n' | grep . | sort -u)
+
       # The release from a local tag, with the helper's version as min-helper, its manifest signed
       # with the test key, in the folders of a GitHub release.
       - name: release, signed with the test key
@@ -774,6 +783,11 @@ jobs:
             echo "deploy ALL=(root) NOPASSWD: /usr/local/sbin/eeploi-helper" > /etc/sudoers.d/eeploi
             chmod 440 /etc/sudoers.d/eeploi
             visudo -cqf /etc/sudoers.d/eeploi
+            # The image may bring a user in sudo (the default user of cloud-init): step 4 refuses that, as
+            # on a provider image, so it leaves sudo first, by name in the log.
+            members=$(getent group sudo | cut -d: -f4)
+            echo "in sudo before step 4: ${members:-nobody}"
+            for user in ${members//,/ }; do gpasswd -d "$user" sudo > /dev/null; done
             bin/render.sh --no-first-boot > /root/by-hand.sh
             bash /root/by-hand.sh
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.
@@ -867,6 +881,12 @@ jobs:
       # check passes. Then the check fails on each setting turned back in a drop-in that sorts
       # first (a NIST curve, SHA-1 or the ECDSA host key back among them, or the post-quantum key
       # exchange not first), on a modulus under 3072 bits and on another mode of eeploi's moduli file.
+      # Logins: the check fails on AllowUsers (the deploy user's too), on other AllowGroups, with a
+      # member in eeploi-ssh and without that group, which the step makes again; on another member
+      # of the deploy group or a user whose main group it is (the deploy user as its member passes);
+      # on a 00-eeploi.conf.prev left aside. The step stops, SSH as it was, when the deploy user has
+      # no group of its own name, or sudo has a member or is a user's main group (/etc unchanged),
+      # and puts the config back, the old eeploi.conf kept, when sshd refuses it.
       - name: server, the SSH check
         run: |
           docker exec server bash -euc '
@@ -879,7 +899,7 @@ jobs:
             cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
             bash /root/ssh-check
             for line in "Port 10023" "PermitRootLogin yes" "PasswordAuthentication yes" "KbdInteractiveAuthentication yes" \
-              "PubkeyAuthentication no" "AllowUsers other" "MaxAuthTries 6" "LoginGraceTime 120" "MaxStartups 100" "X11Forwarding yes" \
+              "PubkeyAuthentication no" "AllowUsers other" "AllowUsers deploy" "AllowGroups other" "MaxAuthTries 6" "LoginGraceTime 120" "MaxStartups 100" "X11Forwarding yes" \
               "AllowAgentForwarding yes" "AllowTcpForwarding yes" "AllowStreamLocalForwarding yes" "PermitTunnel yes" \
               "ModuliFile /etc/ssh/moduli" "KexAlgorithms +ecdh-sha2-nistp256" "KexAlgorithms sntrup761x25519-sha512,mlkem768x25519-sha256" \
               "MACs +hmac-sha1-etm@openssh.com" "HostKeyAlgorithms +ecdsa-sha2-nistp256" "HostKey /etc/ssh/ssh_host_ecdsa_key"; do
@@ -894,6 +914,59 @@ jobs:
             chmod 600 /etc/ssh/eeploi-moduli
             if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with moduli 0600"; exit 1; fi
             chmod 644 /etc/ssh/eeploi-moduli
+            bash /root/ssh-check
+            gpasswd -a deploy eeploi-ssh > /dev/null
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a member in eeploi-ssh"; exit 1; fi
+            gpasswd -d deploy eeploi-ssh > /dev/null
+            useradd -M -N -g eeploi-ssh -s /usr/sbin/nologin x
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a user of group eeploi-ssh"; exit 1; fi
+            userdel x
+            gpasswd -a deploy deploy > /dev/null
+            bash /root/ssh-check
+            gpasswd -d deploy deploy > /dev/null
+            useradd -M -N -s /usr/sbin/nologin x
+            gpasswd -a x deploy > /dev/null
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with another member in the deploy group"; exit 1; fi
+            gpasswd -d x deploy > /dev/null
+            usermod -g deploy x
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a user of group deploy"; exit 1; fi
+            userdel x
+            touch /etc/ssh/sshd_config.d/00-eeploi.conf.prev
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed with a config left aside"; exit 1; fi
+            rm /etc/ssh/sshd_config.d/00-eeploi.conf.prev
+            groupdel eeploi-ssh
+            if bash /root/ssh-check > /dev/null 2>&1; then echo "SSH check passed without eeploi-ssh"; exit 1; fi
+            bash /root/ssh-step
+            cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
+            bash /root/ssh-check
+            groupadd other; usermod -g other deploy
+            if bash /root/ssh-step 2> /root/out; then echo "step 4 passed without the deploy group"; exit 1; fi
+            grep -qxF "the deploy user is in no group of its own name, SSH is as it was" /root/out
+            usermod -g deploy deploy; groupdel other
+            useradd -M -N -s /usr/sbin/nologin x
+            gpasswd -a x sudo > /dev/null
+            bin/etc-state.sh > /root/etc-before
+            if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with a member in sudo"; exit 1; fi
+            grep -qxF "the sudo group has members, SSH is as it was" /root/out
+            bin/etc-state.sh | diff /root/etc-before -
+            gpasswd -d x sudo > /dev/null
+            usermod -g sudo x
+            bin/etc-state.sh > /root/etc-before
+            if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with sudo as a main group"; exit 1; fi
+            grep -qxF "sudo is a user'\''s main group, SSH is as it was" /root/out
+            bin/etc-state.sh | diff /root/etc-before -
+            userdel x
+            echo "Bogus yes" > /etc/ssh/sshd_config.d/00-aaa.conf
+            echo "# an old eeploi config" > /etc/ssh/sshd_config.d/eeploi.conf
+            if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with a config sshd refuses"; exit 1; fi
+            grep -qxF "sshd refuses the new config, the SSH config is as it was" /root/out
+            cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
+            [ ! -e /etc/ssh/sshd_config.d/00-eeploi.conf.prev ]
+            [ -f /etc/ssh/sshd_config.d/eeploi.conf ]
+            rm /etc/ssh/sshd_config.d/00-aaa.conf
+            bash /root/ssh-step
+            [ ! -e /etc/ssh/sshd_config.d/eeploi.conf ]
+            cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
             bash /root/ssh-check'
 
       # PHP-FPM's stock [www] pool listens on a socket only root may open, and step 2's check passes.
@@ -1001,6 +1074,14 @@ jobs:
             ssh -i /root/ci-key -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/known_hosts \
               -p 10022 deploy@127.0.0.1 true
             ssh-keygen -F "[127.0.0.1]:10022" -f /root/known_hosts | grep -q ssh-ed25519'
+
+      # Step 4's admin user (bin/test-admin-user.sh): each bad name, key or hash stops the step with
+      # its own error, no value in it, /etc as it was; no values, no admin user; good values make
+      # the user, a second run changes nothing; it logs in with its key and sudo asks its password;
+      # the deploy user and a user in eeploi-ssh log in, a user in no group doesn't; the
+      # fingerprint's default-user skips it.
+      - name: server, the admin user
+        run: docker exec server bin/test-admin-user.sh
 
       # The probes on the whole server, with secrets planted where a probe reads and an IP banned:
       # none of them shows, the lines expected do, and a probe that leaks, writes to /etc or to

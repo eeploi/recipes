@@ -9,9 +9,10 @@ set -uo pipefail
 export LC_ALL=C # the path rule below matches ASCII only, as the helper's
 cd "$(dirname "$0")/.." || exit 1
 
-# Steps without a check, by name. They only run at the first boot eeploi creates, and talk to the
-# network (the helper download, the report to eeploi), so a read-only check has nothing to read.
-NO_CHECK='first-boot/00-helper-download.sh first-boot/11-report.sh'
+# Steps without a check, by name. They only run at the first boot eeploi creates. Two talk to the
+# network (the helper download, the report to eeploi), so a read-only check has nothing to read;
+# D-31: the admin user is the owner's after the first boot, so no check judges it.
+NO_CHECK='first-boot/00-helper-download.sh first-boot/04-admin-user.sh first-boot/11-report.sh'
 
 # The helper's rule for a path in a manifest (recipe-run), as in bin/build-release.sh.
 part='[A-Za-z0-9_][A-Za-z0-9._-]*'

@@ -80,7 +80,7 @@ npm=$(grep -o 'npm@[0-9.]*$' /root/by-hand.sh)
 secrets=(--secret PLANTED --secret 203.0.113.7 --secret 203.0.113.10 --secret 2001:db8::10)
 args=("${secrets[@]}")
 # shellcheck disable=SC2016 # the ${} is apt's
-for expect in 'ssh:^port 10022$' 'ssh:^permitrootlogin no$' 'ssh:^passwordauthentication no$' 'ssh:^allowusers deploy$' \
+for expect in 'ssh:^port 10022$' 'ssh:^permitrootlogin no$' 'ssh:^passwordauthentication no$' 'ssh:^allowgroups deploy$' 'ssh:^allowgroups sudo$' 'ssh:^allowgroups eeploi-ssh$' \
   'ufw:^status active$' 'ufw:^rule 10022/tcp ALLOW IN Anywhere$' 'ufw:^rule 8082/tcp ALLOW IN Anywhere$' \
   'fail2ban:^running yes$' 'fail2ban:^jail sshd banned 1 total-banned 1 ' 'fail2ban:^jail recidive banned ' \
   'apt:^dpkg-option --force-confold$' 'apt:^allowed-origin [$][{]distro_id[}]:[$][{]distro_codename[}]-security$' \

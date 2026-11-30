@@ -15,7 +15,7 @@ A probe prints the settings in effect for one piece of software, so a report can
 
 | Probe | File | Reads | Lines |
 |---|---|---|---|
-| `ssh` | `stack/04-ssh.probe.sh` | `sshd -T` | `<setting> <value>`: port, root and password login, `maxauthtries`, `allowusers`, forwarding, kex, MACs, ciphers, host keys and more |
+| `ssh` | `stack/04-ssh.probe.sh` | `sshd -T` | `<setting> <value>`: port, root and password login, `maxauthtries`, `allowgroups`, forwarding, kex, MACs, ciphers, host keys and more |
 | `ufw` | `stack/05-ufw.probe.sh` | `ufw status verbose` | `status`, `logging`, `default`, `rule <to> <action> <from>`, without a rule's comment |
 | `fail2ban` | `stack/06-fail2ban.probe.sh` | `fail2ban-client` | `running yes\|no`; `jail <name> banned <n> total-banned <n> failed <n> total-failed <n>`, counts only (D-18) |
 | `apt` | `stack/07-apt.probe.sh` | `apt-config dump`, `apt-get -s dist-upgrade` | `allowed-origin`, `origin-pattern`, `dpkg-option`, `automatic-reboot`, `periodic-*`; `updates <n>`, `security-updates <n>` and `lists-updated <time>`, from the lists on the server (D-20) |
@@ -35,7 +35,9 @@ port 10022
 permitrootlogin no
 passwordauthentication no
 maxauthtries 3
-allowusers deploy
+allowgroups deploy
+allowgroups sudo
+allowgroups eeploi-ssh
 ```
 
 Grouped lines carry their group first in the value: the server block's number (`server`), the PHP version and pool (`pool`), the cluster (`cluster`), the jail (`jail`).

@@ -12,9 +12,11 @@ echo "swap $(awk '$1 == "SwapTotal:" { print $2 }' /proc/meminfo)"
 datasource=$(cloud-id 2>/dev/null) || datasource=none
 echo "cloud-init-datasource $datasource"
 
-# The users with a login the image created: a regular UID, not the deploy user eeploi made.
+# The users with a login the image created: a regular UID, not the deploy user or the owner's admin
+# user eeploi made.
 deploy=$(sed -n 's/^DEPLOY_USER=//p' /etc/eeploi/recipes.conf 2>/dev/null) || deploy=''
-awk -F: -v deploy="$deploy" '$3 >= 1000 && $3 < 65534 && $1 != deploy && $7 !~ /(nologin|false)$/ { print "default-user " $1; n++ }
+admin=$(cat /etc/eeploi/admin-user 2>/dev/null) || admin=''
+awk -F: -v deploy="$deploy" -v admin="$admin" '$3 >= 1000 && $3 < 65534 && $1 != deploy && $1 != admin && $7 !~ /(nologin|false)$/ { print "default-user " $1; n++ }
   END { if (!n) print "default-user none" }' /etc/passwd
 
 # Each apt source, as its URI, in the one-line and the deb822 format.
