@@ -6,7 +6,8 @@ sshd -t
 ssh_settings=$(sshd -T)
 [ "$(grep '^port ' <<< "$ssh_settings")" = "port $SSH_PORT" ]
 # Who may log in: the deploy user's group, sudo and eeploi-ssh, which exists; no AllowUsers.
-[ "$(grep -E '^allow(users|groups) ' <<< "$ssh_settings")" = "allowgroups $DEPLOY_USER sudo eeploi-ssh" ] \
+# sshd -T prints one line per group.
+[ "$(grep -E '^allow(users|groups) ' <<< "$ssh_settings" | paste -sd' ')" = "allowgroups $DEPLOY_USER allowgroups sudo allowgroups eeploi-ssh" ] \
   || { echo "sshd -T: not allowgroups $DEPLOY_USER sudo eeploi-ssh only" >&2; exit 1; }
 getent group eeploi-ssh > /dev/null
 for setting in 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no' \
