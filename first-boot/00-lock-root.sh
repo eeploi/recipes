@@ -1,6 +1,6 @@
-# 0. Lock root's password before anything slow. Without the customer's own key Hetzner mails one
-#    in plain text; from here on it no longer works. Hetzner's Reset root password, or eeploi's
-#    Set a new root password, sets a new one through the guest agent (docs: New server, key+lock).
+# 0. Lock root's password before anything slow. eeploi sends a throwaway root key at Create, so
+#    Hetzner sets no root password and mails none; this lock is a safety net. Only Hetzner's Reset
+#    root password sets a new one, through the guest agent (docs: New server, key+lock).
 #    /etc/eeploi/root-locked records that this step locked it, so a password set later is the
 #    owner's, not one the provider set.
 STEP='0. Lock root password'
