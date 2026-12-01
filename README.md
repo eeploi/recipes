@@ -77,7 +77,7 @@ The markers are not part of a server's script, so a new server gets the same scr
 
 Each step `NN-name.sh` has a `NN-name.check.sh` next to it: a read-only check that the step left the server as it should. A check reads the same values (`DEPLOY_USER`, `SSH_PORT`, `PHP`) and writes nothing. In `bin/render.sh --checks` each check runs in its own subshell under `set -e`, so any line that fails fails it, and prints `ok` or `failed` with its file. Checks are not part of the first boot yet.
 
-The lock-root check needs root's password locked. Once step 0 has locked it (`/etc/eeploi/root-locked`, root's), a password the owner set later (Reset root password, Set a new root password) passes too, with the note "root has a password (set after the first boot); root can't log in over SSH". No password never passes.
+The lock-root check needs root's password locked. Once step 0 has locked it (`/etc/eeploi/root-locked`, root's), a password the owner set later (the provider's Reset root password) passes too, with the note "root has a password (set after the first boot); root can't log in over SSH". No password never passes.
 
 ## Probes
 

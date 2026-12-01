@@ -1,5 +1,5 @@
 # Root's password is locked. Once step 0 has locked it (/etc/eeploi/root-locked, root's), a
-# password set later (Reset root password, Set a new root password) passes too, with a note: root
+# password set later (Hetzner's Reset root password) passes too, with a note: root
 # can't log in over SSH (step 4). No password at all never passes.
 root=$(passwd -S root | awk '{ print $2 }')
 marker=/etc/eeploi/root-locked
