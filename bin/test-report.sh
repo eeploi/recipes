@@ -46,7 +46,7 @@ port=$(cat "$tmp/port")
 rendered=$(bin/render.sh)
 report=$(sed -n '/^report() {$/,/^}$/p' <<< "$rendered")
 step=$(sed -n "/^STEP='11\. Report'$/,/^$/{s|/etc/ssh/|$tmp/ssh/|g;p;}" <<< "$rendered")
-[ -n "$report" ] && [ -n "$step" ] || { echo 'report() or step 11 is not in the render'; exit 1; }
+if [ -z "$report" ] || [ -z "$step" ]; then echo 'report() or step 11 is not in the render'; exit 1; fi
 mkdir "$tmp/ssh" "$tmp/bin"
 echo 'ssh-ed25519 AAAA' > "$tmp/ssh/ssh_host_ed25519_key.pub"
 # A fake ip that prints $tmp/ip-out, and a curl that writes its arguments to $tmp/curl-args.
