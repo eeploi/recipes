@@ -18,7 +18,7 @@ concurrency:
 # with the helper's release key (key id A2C97024AB6219A8), pinned here, not read next to the release.
 env:
   UBUNTU_IMAGE: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
-  HELPER_TAG: v1.3.0
+  HELPER_TAG: v1.4.0
   HELPER_PUBKEY: RWSoGWKrJHDJoknVaEcX3dz5ew9zWZPqae2Qn2d3M+SGxNBT99NZGiLA
 
 jobs:
@@ -79,7 +79,8 @@ jobs:
         run: shellcheck bin/release bin/*.sh stack/fingerprint.sh stack/*.probe.sh ubuntu-*/*.probe.sh
 
       # The first boot's report to eeploi, against a fake eeploi with a short cap: taken, refused,
-      # kept trying while eeploi is down or can't be reached, and never the token in the output.
+      # kept trying while eeploi is down or can't be reached, and never the token in the output; step
+      # 11 over IPv4, with an IPv6 and without one.
       - name: report, against a fake eeploi
         run: bin/test-report.sh
 
@@ -1086,10 +1087,11 @@ jobs:
       # The probes on the whole server, with secrets planted where a probe reads and an IP banned:
       # none of them shows, the lines expected do, and a probe that leaks, writes to /etc or to
       # stderr fails the test (bin/test-probes-server.sh). With them still planted, the helper's
-      # server-report and server-report --json, each twice, through sudo as the deploy user: exit
-      # 0, the JSON parses, set up by eeploi, every kept check ran and passed, every kept probe ran,
-      # ok or not-installed, no line refused, no secret shown, and /etc, fail2ban and nginx the
-      # same after (bin/test-server-report.sh). The server is as it was after, for the reports below:
+      # server-report and server-usage, each twice, through sudo as the deploy user: exit 0, the
+      # JSON parses, set up by eeploi, every kept check ran and passed, every kept probe ran, ok or
+      # not-installed, no line refused; the usage with disks, memory and swap; no secret shown, and
+      # /etc, fail2ban and nginx the same after; server-report --json refused, nothing on stdout
+      # (bin/test-server-report.sh). The server is as it was after, for the reports below:
       # no planted secret is left in /etc.
       - name: server, the probes and server-report
         run: |
@@ -1097,12 +1099,12 @@ jobs:
           rc=0; docker exec server grep -rlI PLANTED /etc || rc=$? # 1: none left; 0 or 2 (an error) fail
           [ "$rc" = 1 ] || { echo "a planted file is left, or grep failed ($rc)"; exit 1; }
 
-      # The text report from above, for people to read.
+      # The JSON report from above, indented, for people to read.
       - name: server, server-report in the summary
         if: ${{ !cancelled() }}
         run: |
-          { echo "## server-report, PHP $RENDER_PHP (with the test's planted secrets and banned IP)"; echo; echo '```'
-            docker exec server cat /root/server-report.txt || echo '(no report: the test above stopped before it)'
+          { echo "## server-report, PHP $RENDER_PHP (with the test's planted secrets and banned IP)"; echo; echo '```json'
+            docker exec server python3 -m json.tool /root/server-report.json || echo '(no report: the test above stopped before it)'
             echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       # D-8: ssh-audit (Ubuntu's package) against the server's SSH: a report on the crypto, never a gate.

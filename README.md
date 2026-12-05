@@ -18,7 +18,7 @@ eeploi keeps a pinned copy of these files, at a fixed commit, and renders them i
 |---|---|
 | `stack/` | The steps every Ubuntu release shares: apt retries, the deploy user, sudo, SSH, the firewall, fail2ban, updates, nginx, logs, start; and their probes |
 | `ubuntu-26.04/` | What differs per Ubuntu release: the list of steps (`steps`), the list of probes (`probes`), cloud-init's start after AppArmor (`00-cloud-init.sh`), the packages (`01-packages.sh`) and their probes, and the source for another PHP version than Ubuntu's (`php-source.sh`) |
-| `first-boot/` | Only for a server eeploi creates: the report of a failed step, the root password lock, the helper download, the owner's admin user, the first updates and the host-key report |
+| `first-boot/` | Only for a server eeploi creates: the report of a failed step, the root password lock, the helper download, the owner's admin user, the first updates and the report of the host keys and addresses |
 | `bin/` | Not part of a server's script: the layout check, the render of the steps that shellcheck reads, the run of each `always` step twice (CI), the test that each check is read-only (CI), the test of the report to eeploi (CI), the test of the PHP source's retry (CI), the tests of the probes and of the helper's server report (CI), the test of the admin user (CI), the release command and its build, and the test of the release command against a fake GitHub (CI) |
 
 ## Decisions
@@ -53,7 +53,7 @@ Each step sets `STEP` to its number and name, so a failure reports the step it f
 | 8 | `stack/08-nginx.sh` | No nginx version in headers and error pages (`server_tokens off` in `/etc/nginx/nginx.conf`), room for large FastCGI headers, no default site, a catch-all that refuses the TLS handshake for unknown hosts; taken at once by a running nginx; the old config comes back when nginx refuses the new one or doesn't reload |
 | 9 | `stack/09-logs.sh` | Log rotation for eeploi's worker and scheduler logs |
 | 10 | `stack/10-start.sh` | Starts the services, checks SSH listens on IPv4 |
-| 11 | `first-boot/11-report.sh` | Sends the host keys to eeploi, every 30 seconds until eeploi takes or refuses them |
+| 11 | `first-boot/11-report.sh` | Sends the host keys and the server's public IPv6, if any, to eeploi over IPv4, every 30 seconds until eeploi takes or refuses them |
 
 `php-source.sh` adds packages.sury.org/php (Ondřej Surý) as a fixed source for another PHP than Ubuntu's own (8.3 and 8.4 on 26.04), with its signing key (15058500A0235D97F5D10063B188E2B695BD4743) pinned, and removes the Launchpad PPA, which has no builds for 26.04. When `apt-get update` of that source fails with a sync error, as while packages.sury.org syncs its mirrors, it tries again every 60 seconds for ten minutes, then stops step 1 with "The PHP source is updating; try again later." Any other error stops step 1 at once, with apt's first error.
 
@@ -92,7 +92,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   Every `.sh` passes `bash -n`, and shellcheck passes on the script `bin/render.sh` makes from the steps (they are fragments), on the checks and on `bin/`.
   The layout holds: `bin/check-layout.sh` says what it checks.
   Every `minisign -V` takes only a prehashed signature.
-  The first boot's report to eeploi works against a fake eeploi.
+  The first boot's report to eeploi works against a fake eeploi, and step 11 sends it over IPv4, with the server's IPv6 and without one.
   A release builds from a tag, matches its manifest, and refuses what the helper would refuse.
   `--verify` takes only a release that is unchanged and signed, prehashed, with the right key.
   The key in `minisign.pub` is `RECIPES_PUBKEY` in the helper release CI pins (`HELPER_TAG`), and the provider name rule in `bin/` is the one `recipe-run` checks there.
@@ -113,7 +113,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   The admin user: a bad name, key or hash, or only some of the three, stops its step with nothing written; good values make it, and it logs in with its key and gets `sudo` with its password. Only the deploy user's group, `sudo` and `eeploi-ssh` log in. The fingerprint doesn't count the admin user as an image's user.
   ssh-audit reports on SSH's crypto, a report only.
   Each probe, run twice as the helper runs it, leaves `/etc` the same, prints only `<key> <value>` lines and the lines expected, and never a secret planted in the config files, a banned IP or eeploi's own addresses.
-  The helper's `server-report`, text and `--json`, run twice each through sudo as the deploy user with those secrets still planted, exits 0, says eeploi set the server up, runs every check `recipe-run` kept and each passes, runs every kept probe (`ok` or `not-installed`, no line refused), shows none of the secrets, and leaves `/etc` the same. After it, no planted secret is left in `/etc`. The text report goes to the job summary.
+  The helper's `server-report` and `server-usage`, run twice each through sudo as the deploy user with those secrets still planted, exit 0 with JSON. The report says eeploi set the server up, runs every check `recipe-run` kept and each passes, runs every kept probe (`ok` or `not-installed`, no line refused); the usage has its disks, memory and swap. Neither shows a secret, and `/etc` stays the same. `server-report --json` gets the usage error (exit 64) and prints nothing on stdout. After it, no planted secret is left in `/etc`. The JSON report goes to the job summary.
   The PHP source's pinned key is the one apt checks it with.
   Last, Lynis audits the server with Ubuntu's PHP: its hardening index, warnings and suggestions go to the job summary and the report is kept, a report only, never a failure.
 
