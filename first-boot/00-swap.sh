@@ -9,13 +9,16 @@ if ! awk -v f="$SWAP_FILE" '$1 == f { found = 1 } END { exit !found }' /proc/swa
   [ "$swap_mb" -le 2048 ] || swap_mb=2048
   # In place, not deleted first: the path stays the same file.
   truncate -s 0 "$SWAP_FILE"
-  chown root:root "$SWAP_FILE"
   chmod 600 "$SWAP_FILE"
   fallocate -l "${swap_mb}M" "$SWAP_FILE"
   mkswap "$SWAP_FILE" > /dev/null
   swapon "$SWAP_FILE"
   echo "Swap on: $swap_mb MB in $SWAP_FILE"
 fi
+chown root:root "$SWAP_FILE"
+chmod 600 "$SWAP_FILE"
+# A last line without its newline gets one first.
+[ ! -s /etc/fstab ] || [ -z "$(tail -c 1 /etc/fstab)" ] || echo >> /etc/fstab
 grep -qE "^${SWAP_FILE}[[:space:]]" /etc/fstab || echo "$SWAP_FILE none swap sw 0 0" >> /etc/fstab
 echo 'vm.swappiness = 10' > /etc/sysctl.d/60-eeploi-swap.conf
 sysctl -q -w vm.swappiness=10

@@ -649,7 +649,8 @@ jobs:
             if grep -q "^/var/image-swap " /etc/fstab; then echo "the swap file is in fstab"; exit 1; fi
             # A user made after the first run stays.
             useradd -M siteuser
-            bin/render.sh --step first-boot/00-image.sh | bash > /dev/null
+            bin/render.sh --step first-boot/00-image.sh > /tmp/image-step
+            bash /tmp/image-step > /dev/null
             getent passwd siteuser > /dev/null
             userdel siteuser
             bin/render.sh --check first-boot/00-image.sh > /tmp/check
@@ -834,18 +835,19 @@ jobs:
             chown deploy:deploy /home/deploy/.ssh/authorized_keys
             chmod 600 /home/deploy/.ssh/authorized_keys
             install -d -m 755 /etc/eeploi
-            echo DEPLOY_USER=deploy > /etc/eeploi/helper.conf
-            install -m 755 /helper/eeploi-helper /usr/local/sbin/eeploi-helper
-            echo "deploy ALL=(root) NOPASSWD: /usr/local/sbin/eeploi-helper" > /etc/sudoers.d/eeploi
-            chmod 440 /etc/sudoers.d/eeploi
-            visudo -cqf /etc/sudoers.d/eeploi
             # An image user in sudo, as on a provider image: the clean baseline (first-boot/00-image.sh,
-            # D-32) deletes it and every other user the image made, as at a first boot.
+            # D-32) deletes it and every other user the image made, as at a first boot,
+            # before eeploi-helper is there.
             useradd -m -s /bin/bash -G sudo,adm imageuser
             bin/render.sh --step first-boot/00-image.sh > /root/image.sh
             bash /root/image.sh
             if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
             [ -z "$(getent group sudo | cut -d: -f4)" ]
+            echo DEPLOY_USER=deploy > /etc/eeploi/helper.conf
+            install -m 755 /helper/eeploi-helper /usr/local/sbin/eeploi-helper
+            echo "deploy ALL=(root) NOPASSWD: /usr/local/sbin/eeploi-helper" > /etc/sudoers.d/eeploi
+            chmod 440 /etc/sudoers.d/eeploi
+            visudo -cqf /etc/sudoers.d/eeploi
             # eeploi's swap, as at a first boot, then its check; it fails with the swap off and with
             # another swappiness, and the step puts both right.
             bin/render.sh --step first-boot/00-swap.sh > /root/swap.sh

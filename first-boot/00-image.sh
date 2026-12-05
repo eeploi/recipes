@@ -2,22 +2,27 @@
 #    (D-32: the users the image made, with cloud-init's sudo rule for them; DigitalOcean's
 #    droplet-agent and its apt source; snapd and ModemManager; swap files; sysctl files no package
 #    owns. Kept: cloud-init, the network config and the provider's apt mirror. The users deleted
-#    are recorded in /etc/eeploi/image-users; a run again, with that record there, deletes no user,
-#    as any user then is eeploi's or the owner's).
+#    are recorded in /etc/eeploi/image-users. Users go only before eeploi-helper is there and while
+#    there is no record: on a server eeploi set up, any user is eeploi's or the owner's).
 # D-31: a user an image brings in sudo is deleted here, before step 4 would stop on it.
 STEP='0. Clean baseline'
 image_record=/etc/eeploi/image-users
 [ ! -L "$image_record" ] || { echo "$image_record is a link, nothing changed" >&2; exit 1; }
 image_admin=''
 if [ -f /etc/eeploi/admin-user ] && [ ! -L /etc/eeploi/admin-user ]; then image_admin=$(cat /etc/eeploi/admin-user); fi
-# Every user with a regular UID but the deploy user and the owner's admin user, with its home,
-# its own group and anything it runs. Only on the first run, before the record exists.
-[ -f "$image_record" ] || while IFS= read -r image_user; do
-  pkill -KILL -u "$image_user" || true
-  userdel -r -f "$image_user"
-  echo "$image_user" >> "$image_record"
-  echo "Deleted the image's user $image_user"
-done < <(awk -F: -v d="$DEPLOY_USER" -v a="$image_admin" '$3 >= 1000 && $3 < 65534 && $1 != d && $1 != a { print $1 }' /etc/passwd)
+# Every user with a regular UID but the deploy user and the owner's admin user, with its group and
+# anything it runs, and its home when that is /home/<name>. The record goes in place once all are
+# gone, so a run cut off deletes the rest the next time.
+if [ ! -f "$image_record" ] && [ ! -e /usr/local/sbin/eeploi-helper ]; then
+  touch "$image_record.new"
+  while IFS=: read -r image_user image_home; do
+    pkill -KILL -u "$image_user" || true
+    if [ "$image_home" = "/home/$image_user" ]; then userdel -r -f "$image_user"; else userdel -f "$image_user"; fi
+    echo "$image_user" >> "$image_record.new"
+    echo "Deleted the image's user $image_user"
+  done < <(awk -F: -v d="$DEPLOY_USER" -v a="$image_admin" '$3 >= 1000 && $3 < 65534 && $1 != d && $1 != a { print $1 ":" $6 }' /etc/passwd)
+  mv -f "$image_record.new" "$image_record"
+fi
 touch "$image_record"
 chown root:root "$image_record"
 chmod 644 "$image_record"
@@ -35,7 +40,10 @@ done
 while IFS= read -r image_swap; do
   [ -f "$image_swap" ] && [ "$image_swap" != /eeploi-swap ] || continue
   if awk -v f="$image_swap" '$1 == f { found = 1 } END { exit !found }' /proc/swaps; then swapoff "$image_swap"; fi
-  awk -v f="$image_swap" '!($1 == f && $3 == "swap")' /etc/fstab > /etc/fstab.eeploi && cat /etc/fstab.eeploi > /etc/fstab && rm -f /etc/fstab.eeploi
+  image_fstab=$(mktemp /etc/.fstab.XXXXXX)
+  awk -v f="$image_swap" '!($1 == f && $3 == "swap")' /etc/fstab > "$image_fstab"
+  chmod 644 "$image_fstab"
+  mv -f "$image_fstab" /etc/fstab
   rm -f "$image_swap"
   echo "Deleted the swap file $image_swap"
 done < <(awk '$1 ~ /^\// && $3 == "swap" { print $1 }' /etc/fstab)
@@ -46,6 +54,7 @@ for image_conf in /etc/sysctl.d/*.conf; do
   case "$image_conf" in /etc/sysctl.d/60-eeploi-*) continue ;; esac
   dpkg -S "$image_conf" > /dev/null 2>&1 && continue
   chattr -i "$image_conf" 2> /dev/null || true
+  echo "Deleting $image_conf, which held:"
+  cat "$image_conf"
   rm -f "$image_conf"
-  echo "Deleted $image_conf"
 done
