@@ -79,7 +79,8 @@ jobs:
         run: shellcheck bin/release bin/*.sh stack/fingerprint.sh stack/*.probe.sh ubuntu-*/*.probe.sh
 
       # The first boot's report to eeploi, against a fake eeploi with a short cap: taken, refused,
-      # kept trying while eeploi is down or can't be reached, and never the token in the output.
+      # kept trying while eeploi is down or can't be reached, and never the token in the output; step
+      # 11 over IPv4, with an IPv6 and without one.
       - name: report, against a fake eeploi
         run: bin/test-report.sh
 
