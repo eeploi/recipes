@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# The helper's server-report on a whole server, as eeploi calls it: through sudo as the deploy user,
-# after a good recipe-run kept the release's checks and probes. The text report and --json, each
-# twice: each exits 0; the JSON parses, eeploi set the server up, every kept check ran and passed,
-# every kept probe ran, ok or not-installed, with no line refused; a secret is in no output; /etc,
-# fail2ban and nginx are as they were. The text report is left in /root/server-report.txt.
+# The helper's server-report and server-usage on a whole server, as eeploi calls them: through sudo
+# as the deploy user, after a good recipe-run kept the release's checks and probes. Each twice: each
+# exits 0; the report's JSON parses, eeploi set the server up, every kept check ran and passed,
+# every kept probe ran, ok or not-installed, with no line refused; the usage's JSON parses, with its
+# disks, memory and swap; a secret is in no output; /etc, fail2ban and nginx are as they were.
+# server-report --json is refused: a usage error, not 0, nothing on stdout. The report is left in
+# /root/server-report.json.
 # For CI only, as root, in the server container. Reads the JSON with python3, which the image has.
 # Usage: bin/test-server-report.sh [--secret TEXT]...
 set -euo pipefail
@@ -25,19 +27,23 @@ trap 'rm -rf "$tmp"' EXIT
 
 fail=0
 bad() { echo "server-report: $*"; fail=1; }
-report() { runuser -u deploy -- sudo -n /usr/local/sbin/eeploi-helper server-report "$@"; }
+helper() { runuser -u deploy -- sudo -n /usr/local/sbin/eeploi-helper "$@"; }
 
 state > "$tmp/before"
 for run in 1 2; do
-  for form in text json; do
-    out=$tmp/$form.$run
-    flag=()
-    [ "$form" = text ] || flag=(--json)
+  for command in server-report server-usage; do
+    out=$tmp/$command.$run
     rc=0
-    report ${flag[@]+"${flag[@]}"} > "$out" 2> "$out.err" || rc=$?
-    [ "$rc" -eq 0 ] || { bad "$form, run $run: exit $rc"; cat "$out.err"; }
+    helper "$command" > "$out" 2> "$out.err" || rc=$?
+    [ "$rc" -eq 0 ] || { bad "$command, run $run: exit $rc"; cat "$out.err"; }
   done
 done
+# --json is no longer an option.
+rc=0
+helper server-report --json > "$tmp/flag" 2> "$tmp/flag.err" || rc=$?
+[ "$rc" -ne 0 ] || bad "--json: exit 0"
+[ ! -s "$tmp/flag" ] || bad "--json: output on stdout"
+grep -q '^usage: server-report' "$tmp/flag.err" || bad "--json: no usage error"
 state > "$tmp/after"
 diff "$tmp/before" "$tmp/after" || bad "the reports changed /etc, fail2ban or nginx (above)"
 
@@ -67,19 +73,38 @@ for p in results(probes):
     if p.get("state") not in ("ok", "not-installed"): print("probe %s %s" % (p.get("name"), p.get("state")))
     if p.get("rejected") != 0: print("probe %s: %s lines refused" % (p.get("name"), p.get("rejected")))
 '
+# What is wrong in a usage report: disks, memory and swap, each an object with a state; the disks
+# a list.
+usage='
+import json, sys
+try:
+    r = json.load(open(sys.argv[1]))
+except ValueError as e:
+    sys.exit("does not parse: %s" % e)
+if not isinstance(r, dict):
+    sys.exit("not a JSON object")
+for name in ("disks", "memory", "swap"):
+    p = r.get(name)
+    if not isinstance(p, dict) or "state" not in p: print("%s: no object with a state" % name)
+if isinstance(r.get("disks"), dict) and not isinstance(r["disks"].get("disks"), list): print("disks: no list")
+'
 for run in 1 2; do
-  if ! out=$(python3 -I -c "$wrong" "$tmp/json.$run" 2>&1); then bad "json, run $run: $out"
-  elif [ -n "$out" ]; then while IFS= read -r line; do bad "json, run $run: $line"; done <<< "$out"
-  fi
+  for command in server-report server-usage; do
+    code=$wrong
+    [ "$command" = server-report ] || code=$usage
+    if ! out=$(python3 -I -c "$code" "$tmp/$command.$run" 2>&1); then bad "$command, run $run: $out"
+    elif [ -n "$out" ]; then while IFS= read -r line; do bad "$command, run $run: $line"; done <<< "$out"
+    fi
+  done
 done
 
-for file in "$tmp"/text.[12] "$tmp"/json.[12]; do
+for file in "$tmp"/server-report.[12] "$tmp"/server-usage.[12] "$tmp/flag"; do
   for secret in ${secrets[@]+"${secrets[@]}"}; do
     if grep -qF -- "$secret" "$file" "$file.err"; then bad "${file##*/}: shows the secret $secret"; fi
   done
 done
 
 # CI puts it in the job summary.
-cp "$tmp/text.2" /root/server-report.txt
+cp "$tmp/server-report.2" /root/server-report.json
 [ "$fail" -eq 0 ] || exit 1
 echo 'server-report ok'
