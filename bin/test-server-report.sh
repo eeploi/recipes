@@ -4,7 +4,7 @@
 # exits 0; the report's JSON parses, eeploi set the server up, every kept check ran and passed,
 # every kept probe ran, ok or not-installed, with no line refused; the usage's JSON parses, with its
 # disks, memory and swap; a secret is in no output; /etc, fail2ban and nginx are as they were.
-# server-report --json is refused: a usage error, not 0, nothing on stdout. The report is left in
+# server-report --json is refused: the usage error, exit 64, nothing on stdout. The report is left in
 # /root/server-report.json.
 # For CI only, as root, in the server container. Reads the JSON with python3, which the image has.
 # Usage: bin/test-server-report.sh [--secret TEXT]...
@@ -41,9 +41,9 @@ done
 # --json is no longer an option.
 rc=0
 helper server-report --json > "$tmp/flag" 2> "$tmp/flag.err" || rc=$?
-[ "$rc" -ne 0 ] || bad "--json: exit 0"
+[ "$rc" -eq 64 ] || bad "--json: exit $rc, not 64"
 [ ! -s "$tmp/flag" ] || bad "--json: output on stdout"
-grep -q '^usage: server-report' "$tmp/flag.err" || bad "--json: no usage error"
+grep -qx 'eeploi-helper: usage: server-report' "$tmp/flag.err" || bad "--json: no usage error"
 state > "$tmp/after"
 diff "$tmp/before" "$tmp/after" || bad "the reports changed /etc, fail2ban or nginx (above)"
 
@@ -73,8 +73,9 @@ for p in results(probes):
     if p.get("state") not in ("ok", "not-installed"): print("probe %s %s" % (p.get("name"), p.get("state")))
     if p.get("rejected") != 0: print("probe %s: %s lines refused" % (p.get("name"), p.get("rejected")))
 '
-# What is wrong in a usage report: disks, memory and swap, each an object with a state; the disks
-# a list.
+# What is wrong in a usage report: memory and swap ok, in bytes; the disks ok or unknown (a
+# container may have no filesystem of the types the helper lists), each disk with its mount and
+# bytes, its inodes a number or null.
 usage='
 import json, sys
 try:
@@ -83,10 +84,24 @@ except ValueError as e:
     sys.exit("does not parse: %s" % e)
 if not isinstance(r, dict):
     sys.exit("not a JSON object")
-for name in ("disks", "memory", "swap"):
-    p = r.get(name)
-    if not isinstance(p, dict) or "state" not in p: print("%s: no object with a state" % name)
-if isinstance(r.get("disks"), dict) and not isinstance(r["disks"].get("disks"), list): print("disks: no list")
+count = lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0
+part = lambda name: r.get(name) if isinstance(r.get(name), dict) else {}
+for name in ("memory", "swap"):
+    p = part(name)
+    if p.get("state") != "ok": print("%s %s" % (name, p.get("state")))
+    for key in ("total", "used", "available"):
+        if not count(p.get(key)): print("%s %s: %r" % (name, key, p.get(key)))
+disks = part("disks")
+if disks.get("state") not in ("ok", "unknown"): print("disks %s" % disks.get("state"))
+if not isinstance(disks.get("disks"), list): print("disks: no list")
+for d in disks.get("disks") or []:
+    if not isinstance(d, dict) or not isinstance(d.get("mount"), str):
+        print("disk without a mount: %r" % d)
+        continue
+    for key in ("total", "used", "free"):
+        if not count(d.get(key)): print("disk %s %s: %r" % (d["mount"], key, d.get(key)))
+    for key in ("inodes_used", "inodes_free"):
+        if d.get(key) is not None and not count(d.get(key)): print("disk %s %s: %r" % (d["mount"], key, d.get(key)))
 '
 for run in 1 2; do
   for command in server-report server-usage; do
