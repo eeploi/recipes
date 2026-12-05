@@ -30,9 +30,10 @@ done
 [ "${#image_purge[@]}" -eq 0 ] || DEBIAN_FRONTEND=noninteractive apt-get purge -yq "${image_purge[@]}"
 # droplet-agent's own apt source, which the package doesn't remove.
 { grep -lsE 'repos-droplet\.digitalocean\.com' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources || true; } | xargs -r rm -f
-# Swap files in fstab: off, out of fstab, deleted. A swap partition stays. Takes effect at once.
+# Swap files in fstab: off, out of fstab, deleted. A swap partition stays, and eeploi's own
+# (/eeploi-swap, the next step). Takes effect at once.
 while IFS= read -r image_swap; do
-  [ -f "$image_swap" ] || continue
+  [ -f "$image_swap" ] && [ "$image_swap" != /eeploi-swap ] || continue
   if awk -v f="$image_swap" '$1 == f { found = 1 } END { exit !found }' /proc/swaps; then swapoff "$image_swap"; fi
   awk -v f="$image_swap" '!($1 == f && $3 == "swap")' /etc/fstab > /etc/fstab.eeploi && cat /etc/fstab.eeploi > /etc/fstab && rm -f /etc/fstab.eeploi
   rm -f "$image_swap"

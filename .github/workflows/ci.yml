@@ -817,7 +817,10 @@ jobs:
                 openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init
           CMD ["/sbin/init"]
           DOCKERFILE
-          docker run -d --name server -e RENDER_PHP --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+          # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
+          # the container's overlay.
+          touch "$RUNNER_TEMP/eeploi-swap"
+          docker run -d --name server -e RENDER_PHP --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v "$PWD:/recipes:ro" -v "$RUNNER_TEMP/helper/ci:/helper:ro" -v "$RUNNER_TEMP/www:/www:ro" \
             -v /lib/modules:/lib/modules:ro -w /recipes server
           timeout 120 bash -c 'until docker exec server systemctl is-system-running 2>/dev/null | grep -qE "^(running|degraded)$"; do sleep 2; done'
@@ -843,6 +846,19 @@ jobs:
             bash /root/image.sh
             if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
             [ -z "$(getent group sudo | cut -d: -f4)" ]
+            # eeploi's swap, as at a first boot, then its check; it fails with the swap off and with
+            # another swappiness, and the step puts both right.
+            bin/render.sh --step first-boot/00-swap.sh > /root/swap.sh
+            bin/render.sh --check first-boot/00-swap.sh > /root/swap-check.sh
+            bash /root/swap.sh
+            bash /root/swap-check.sh
+            swapoff /eeploi-swap
+            if bash /root/swap-check.sh > /dev/null 2>&1; then echo "the swap check passed with the swap off"; exit 1; fi
+            bash /root/swap.sh
+            sysctl -q -w vm.swappiness=60
+            if bash /root/swap-check.sh > /dev/null 2>&1; then echo "the swap check passed with swappiness 60"; exit 1; fi
+            bash /root/swap.sh
+            bash /root/swap-check.sh
             bin/render.sh --no-first-boot > /root/by-hand.sh
             bash /root/by-hand.sh
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.

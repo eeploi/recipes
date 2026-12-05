@@ -1,6 +1,6 @@
 # D-32: the users the image made are gone (/etc/eeploi/image-users, root's, 0644; the owner's admin
 # user may have the name of one), with cloud-init's sudo rule; no droplet-agent, snapd or
-# ModemManager, nor droplet-agent's apt source; no swap file in fstab; no sysctl file but eeploi's
+# ModemManager, nor droplet-agent's apt source; no swap file in fstab but eeploi's; no sysctl file but eeploi's
 # and a package's.
 [ "$(stat -c '%F %U:%G %a' /etc/eeploi/image-users)" = 'regular file root:root 644' ]
 admin=''
@@ -14,7 +14,7 @@ for pkg in droplet-agent snapd modemmanager; do
 done
 ! grep -qsE 'repos-droplet\.digitalocean\.com' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources || { echo "droplet-agent's apt source is there"; exit 1; }
 while IFS= read -r swap; do
-  [ ! -f "$swap" ] || { echo "the swap file $swap is in fstab"; exit 1; }
+  [ ! -f "$swap" ] || [ "$swap" = /eeploi-swap ] || { echo "the swap file $swap is in fstab"; exit 1; }
 done < <(awk '$1 ~ /^\// && $3 == "swap" { print $1 }' /etc/fstab)
 for conf in /etc/sysctl.d/*.conf; do
   [ -e "$conf" ] || continue
