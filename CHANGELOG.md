@@ -6,6 +6,18 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.12.0
+
+### Added
+
+- `first-boot/00-image.sh` ("0. Clean baseline"), with its check, after the stop of apt's timers: every server starts the same whatever its provider's image brought. It deletes every user the image made (a regular UID, but the deploy user and the owner's admin user) with its home and group, and cloud-init's sudo rule (`/etc/sudoers.d/90-cloud-init-users`), and records their names in `/etc/eeploi/image-users`; purges `droplet-agent`, `snapd` and `modemmanager` when installed, and droplet-agent's apt source; turns off and deletes swap files in fstab; deletes the sysctl files in `/etc/sysctl.d` no package owns, locked ones too, but eeploi's. Its check fails when a deleted user, the sudo rule, one of those packages, a swap file in fstab or such a sysctl file is there (D-32).
+- Releases for `digitalocean` and `vultr`, next to `hetzner`: a manifest for each.
+
+### Changed
+
+- Needs eeploi-helper 1.5.0 (`min-helper 1.5.0`), which reads `PROVIDER`.
+- Step 0 writes the provider to `/etc/eeploi/recipes.conf` as `PROVIDER=<name>`, from `{provider}` in the user data, after it checks the name by the helper's rule (a-z, 0-9 and inner -, at most 32); a bad one stops the step with nothing written. Its check needs the key, once, by that rule: the four keys `DEPLOY_USER`, `PHP`, `PROVIDER`, `SSH_PORT` (was three).
+- The first boot no longer stops on a user the image brings in `sudo`: step 0 deletes it first. Step 4 and the admin step keep their stop, for a script run by hand (D-31, changed).
 ## 0.11.0
 
 ### Changed

@@ -7,7 +7,8 @@ STEP='4. SSH'
 [[ " $(id -nG "$DEPLOY_USER") " == *" $DEPLOY_USER "* ]] \
   || { echo 'the deploy user is in no group of its own name, SSH is as it was' >&2; exit 1; }
 # D-31: sudo logs in, so before any write it holds nobody but the owner's admin user, once made
-# (/etc/eeploi/admin-user), and is nobody's main group: a user an image brings in sudo stops here.
+# (/etc/eeploi/admin-user), and is nobody's main group. A first boot has deleted the image's users
+# (first-boot/00-image.sh); run by hand, a user in sudo stops here.
 ssh_admin=''
 if [ -f /etc/eeploi/admin-user ] && [ ! -L /etc/eeploi/admin-user ]; then ssh_admin=$(cat /etc/eeploi/admin-user); fi
 ssh_sudo=$(getent group sudo) || { echo 'there is no sudo group, SSH is as it was' >&2; exit 1; }

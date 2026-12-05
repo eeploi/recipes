@@ -6,13 +6,14 @@
 # gets one Cloudflare range line, with a documentation range. {trusted_ips} gets two documentation
 # addresses, IPv4 and IPv6.
 # {admin_user}, {admin_key} and {admin_hash} get an example admin user (owner), its throwaway public
-# key and the SHA-512 hash of "password".
+# key and the SHA-512 hash of "password". {provider} gets hetzner.
 # RENDER_PHP sets the PHP version, 8.4 by default; Ubuntu 26.04's own, 8.5, leaves out
 # php-source.sh, as eeploi does.
 # Usage: bin/render.sh [--no-first-boot | --checks | --step FILE | --check FILE]
 #   --checks        the values, then the check of each step, each on its own, as one script
-#   --step FILE     start.sh, the values and that one step, to run on its own (bin/run-twice.sh),
-#                   with only the values the helper fills on a live server: any other is left over
+#   --step FILE     start.sh, the values and that one step, to run on its own (bin/run-twice.sh);
+#                   an always step with only the values the helper fills on a live server (any
+#                   other is left over), any other step with every value, as at a first boot
 #   --check FILE    as --checks, with only that step's check
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -36,9 +37,13 @@ admin_hash='$6$exampleexample$Ox2TRf0.q3KVDMIFVBE4dniCf5I4OV7qOoQtxlUuWEQJD/CxHj
 # renders each always step with --step, so this is the one list of them.
 helper_values="s/\{user\}/deploy/g; s/\{port\}/10022/g; s/\{php\}/$php/g; s/\{version\}/26.04/g; s/\{name\}/shop.example/g"
 
+# --step on a step that isn't always: every value, as only a first boot runs it.
+helper_only=0
+if [ "$mode" = --step ] && awk -v f="$step" '$1 == "always" && $2 == f { found = 1 } END { exit !found }' markers; then helper_only=1; fi
+
 render() {
   local out
-  if [ "$mode" = --step ]; then
+  if [ "$helper_only" -eq 1 ]; then
     out=$(sed -E -e "$helper_values" "$1")
   else
     out=$(sed -E -e '/^\{php_source\}$/{' -e "r $php_source" -e 'd' -e '}' "$1" | sed -E \
@@ -46,7 +51,7 @@ render() {
       -e 's/\{report_url\}/https:\/\/eeploi.example\/report/g' \
       -e 's/\{ranges\}/192.0.2.0\/24 198.51.100.0\/24/g; s/\{database\}/mariadb-server/g; s/\{npm\}/11.21.3/g' \
       -e 's/\{helper_path\}/\/usr\/local\/sbin\/eeploi-helper/g; s/\{codename\}/resolute/g' \
-      -e 's/\{trusted_ips\}/203.0.113.10 2001:db8::10\/128/g')
+      -e 's/\{trusted_ips\}/203.0.113.10 2001:db8::10\/128/g; s/\{provider\}/hetzner/g')
     # Data, put in as it is: no sed, so no character in a key or hash means anything.
     out=${out//'{admin_user}'/"$admin_user"}
     out=${out//'{admin_key}'/"$admin_key"}

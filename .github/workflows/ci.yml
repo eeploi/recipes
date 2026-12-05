@@ -595,8 +595,9 @@ jobs:
             fails stack/09-logs.sh /etc/logrotate.d/eeploi "s/^    su .*/    su root root/" "su \$DEPLOY_USER"'
 
       # Step 0 runs only at a first boot, so it is named here. Then its check passes with a comment
-      # added, and fails on a key more, a key less, a key twice, another port, root as the user, and
-      # another mode of the file or its directory.
+      # added, and fails on a key more, a key less, a key twice, another port, root as the user, a
+      # provider the helper refuses, and another mode of the file or its directory. The step refuses
+      # such a provider and writes nothing.
       - name: values file, twice, then its check
         run: |
           docker exec twice bash -euc '
@@ -610,8 +611,43 @@ jobs:
             echo PHP=8.4 >> /etc/eeploi/recipes.conf; fails "a key twice"
             sed -i "s/^SSH_PORT=.*/SSH_PORT=10023/" /etc/eeploi/recipes.conf; fails "another port"
             sed -i "s/^DEPLOY_USER=.*/DEPLOY_USER=root/" /etc/eeploi/recipes.conf; fails "root as the user"
+            sed -i "s/^PROVIDER=.*/PROVIDER=Hetzner/" /etc/eeploi/recipes.conf; fails "a provider the helper refuses"
+            sed -i "/^PROVIDER=/d" /etc/eeploi/recipes.conf; fails "no provider"
+            cp -a /etc/eeploi/recipes.conf /tmp/conf
+            if sed "s/^PROVIDER=hetzner\$/PROVIDER=-bad/" /tmp/step | bash > /dev/null 2>&1; then echo "step 0 took a bad provider"; exit 1; fi
+            cmp /etc/eeploi/recipes.conf /tmp/conf
             chmod 775 /etc/eeploi; fails "a directory others may change"
             chmod 600 /etc/eeploi/recipes.conf; fails "another mode"
+            bash /tmp/check'
+
+      # D-32: the clean baseline (first-boot/00-image.sh), twice, on an image with a user in sudo and
+      # cloud-init's sudo rule for it, a swap file in fstab and a sysctl file no package owns: all
+      # gone, a partition's swap line kept. Then its check fails with a deleted user back, the sudo
+      # rule, the swap file in fstab and a sysctl file of the image's own.
+      - name: clean baseline, twice, then its check
+        run: |
+          docker exec twice bash -euc '
+            useradd -m -s /bin/bash -G sudo imageuser
+            echo "imageuser ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-cloud-init-users
+            mkdir -p /etc/sysctl.d
+            echo "vm.swappiness = 1" > /etc/sysctl.d/90-image.conf
+            touch /swapfile
+            printf "/swapfile none swap sw 0 0\n/dev/vdb9 none swap sw 0 0\n" >> /etc/fstab
+            bin/run-twice.sh first-boot/00-image.sh
+            if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
+            [ ! -e /home/imageuser ] && [ ! -e /etc/sudoers.d/90-cloud-init-users ] && [ ! -e /swapfile ]
+            [ ! -e /etc/sysctl.d/90-image.conf ]
+            grep -qx "imageuser" /etc/eeploi/image-users
+            grep -q "^/dev/vdb9 " /etc/fstab && ! grep -q "^/swapfile " /etc/fstab
+            bin/render.sh --check first-boot/00-image.sh > /tmp/check
+            bash /tmp/check
+            fails() { if bash /tmp/check > /dev/null 2>&1; then echo "check passed with $1"; exit 1; fi; }
+            useradd -M imageuser; fails "a deleted user back"; userdel imageuser
+            touch /etc/sudoers.d/90-cloud-init-users; fails "cloud-init'"'"'s sudo rule"; rm /etc/sudoers.d/90-cloud-init-users
+            touch /swapfile; echo "/swapfile none swap sw 0 0" >> /etc/fstab; fails "a swap file in fstab"
+            sed -i "/^\/swapfile /d" /etc/fstab; rm /swapfile
+            touch /etc/sysctl.d/90-image.conf; fails "a sysctl file of the image"; rm /etc/sysctl.d/90-image.conf
+            sed -i "/^\/dev\/vdb9 /d" /etc/fstab
             bash /tmp/check'
 
       # cloud-init after AppArmor (D-29: canonical/cloud-init#7210): the check fails with another
@@ -784,11 +820,13 @@ jobs:
             echo "deploy ALL=(root) NOPASSWD: /usr/local/sbin/eeploi-helper" > /etc/sudoers.d/eeploi
             chmod 440 /etc/sudoers.d/eeploi
             visudo -cqf /etc/sudoers.d/eeploi
-            # The image may bring a user in sudo (the default user of cloud-init): step 4 refuses that, as
-            # on a provider image, so it leaves sudo first, by name in the log.
-            members=$(getent group sudo | cut -d: -f4)
-            echo "in sudo before step 4: ${members:-nobody}"
-            for user in ${members//,/ }; do gpasswd -d "$user" sudo > /dev/null; done
+            # An image user in sudo, as on a provider image: the clean baseline (first-boot/00-image.sh,
+            # D-32) deletes it and every other user the image made, as at a first boot.
+            useradd -m -s /bin/bash -G sudo,adm imageuser
+            bin/render.sh --step first-boot/00-image.sh > /root/image.sh
+            bash /root/image.sh
+            if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
+            [ -z "$(getent group sudo | cut -d: -f4)" ]
             bin/render.sh --no-first-boot > /root/by-hand.sh
             bash /root/by-hand.sh
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.

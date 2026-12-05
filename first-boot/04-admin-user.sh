@@ -15,7 +15,7 @@ admin_record=/etc/eeploi/admin-user
 admin_known=''
 if [ -f "$admin_record" ] && [ ! -L "$admin_record" ]; then admin_known=$(cat "$admin_record"); fi
 # D-31: sudo logs in over SSH, so again here (step 4 stops first), also without values: nobody in
-# sudo but the user this step made, and nobody's main group (no sudo user an image brings).
+# sudo but the user this step made, and nobody's main group (step 0 deleted the image's users).
 admin_sudo=$(getent group sudo) || admin_fail 'there is no sudo group'
 [ -z "${admin_sudo##*:}" ] || [ "${admin_sudo##*:}" = "$admin_known" ] || admin_fail 'the sudo group has members'
 [ "$(awk -F: -v g="$(cut -d: -f3 <<< "$admin_sudo")" '$4 == g { n++ } END { print n + 0 }' /etc/passwd)" = 0 ] \
