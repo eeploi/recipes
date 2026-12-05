@@ -100,6 +100,8 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   The values `bin/release` reads from the commit (`bin/release-values.sh`) read from this tree: one `HELPER_TAG` line, one `HELPER_PUBKEY` line and the providers.
   In a fresh Ubuntu 26.04 container, each `always` step runs twice as the helper runs it, leaves `/etc` the same on the second run, fails no unit, and passes its check.
   Each check is read-only, and where `ci.yml` tests it, fails without what its step writes.
+  Step 0 refuses a provider the helper refuses and writes nothing.
+  The clean baseline, run twice, removes an image's users, cloud-init's sudo rule, droplet-agent's apt source, swap files in fstab and sysctl files no package owns, and deletes no user made after it.
   The fingerprint prints only known facts.
   In a fresh Ubuntu 26.04 container without the software, each probe prints nothing but the apt and kernel ones, and no error.
 - **`server`**: a whole server, built as eeploi builds one, passes the helper's own `recipe-run`, with Ubuntu's own PHP and with a PHP from packages.sury.org.
@@ -111,6 +113,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   The settings SSH runs with, after every drop-in, are step 4's.
   nginx refuses the TLS handshake for an unknown host.
   The deploy user logs in with OpenSSH's client and a key, as eeploi does, and gets the ed25519 host key.
+  A user the image brings in `sudo` is deleted by the clean baseline before step 4.
   The admin user: a bad name, key or hash, or only some of the three, stops its step with nothing written; good values make it, and it logs in with its key and gets `sudo` with its password. Only the deploy user's group, `sudo` and `eeploi-ssh` log in. The fingerprint doesn't count the admin user as an image's user.
   ssh-audit reports on SSH's crypto, a report only.
   Each probe, run twice as the helper runs it, leaves `/etc` the same, prints only `<key> <value>` lines and the lines expected, and never a secret planted in the config files, a banned IP or eeploi's own addresses.

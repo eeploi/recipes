@@ -621,31 +621,47 @@ jobs:
             bash /tmp/check'
 
       # D-32: the clean baseline (first-boot/00-image.sh), twice, on an image with a user in sudo and
-      # cloud-init's sudo rule for it, a swap file in fstab and a sysctl file no package owns: all
-      # gone, a partition's swap line kept. Then its check fails with a deleted user back, the sudo
-      # rule, the swap file in fstab and a sysctl file of the image's own.
+      # cloud-init's sudo rule for it, droplet-agent's apt source, a swap file in fstab and a sysctl
+      # file no package owns: all gone, a partition's swap line kept; a run again deletes no user
+      # made since. Then its check
+      # fails with a deleted user back (not as the admin user), the sudo rule, droplet-agent's apt
+      # source, the swap file in fstab and a sysctl file of the image's own.
       - name: clean baseline, twice, then its check
         run: |
           docker exec twice bash -euc '
+            gone() { if [ -e "$1" ]; then echo "$1 is there"; exit 1; fi; }
             useradd -m -s /bin/bash -G sudo imageuser
             echo "imageuser ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-cloud-init-users
-            mkdir -p /etc/sysctl.d
+            mkdir -p /etc/sysctl.d /etc/apt/sources.list.d
             echo "vm.swappiness = 1" > /etc/sysctl.d/90-image.conf
-            touch /swapfile
-            printf "/swapfile none swap sw 0 0\n/dev/vdb9 none swap sw 0 0\n" >> /etc/fstab
+            echo "deb https://repos-droplet.digitalocean.com/apt/droplet-agent main main" > /etc/apt/sources.list.d/droplet-agent.list
+            touch /var/image-swap
+            printf "/var/image-swap none swap sw 0 0\n/dev/vdb9 none swap sw 0 0\n" >> /etc/fstab
             bin/run-twice.sh first-boot/00-image.sh
             if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
-            [ ! -e /home/imageuser ] && [ ! -e /etc/sudoers.d/90-cloud-init-users ] && [ ! -e /swapfile ]
-            [ ! -e /etc/sysctl.d/90-image.conf ]
-            grep -qx "imageuser" /etc/eeploi/image-users
-            grep -q "^/dev/vdb9 " /etc/fstab && ! grep -q "^/swapfile " /etc/fstab
+            gone /home/imageuser
+            gone /etc/sudoers.d/90-cloud-init-users
+            gone /var/image-swap
+            gone /etc/sysctl.d/90-image.conf
+            gone /etc/apt/sources.list.d/droplet-agent.list
+            grep -qx imageuser /etc/eeploi/image-users
+            grep -q "^/dev/vdb9 " /etc/fstab
+            if grep -q "^/var/image-swap " /etc/fstab; then echo "the swap file is in fstab"; exit 1; fi
+            # A user made after the first run stays.
+            useradd -M siteuser
+            bin/render.sh --step first-boot/00-image.sh | bash > /dev/null
+            getent passwd siteuser > /dev/null
+            userdel siteuser
             bin/render.sh --check first-boot/00-image.sh > /tmp/check
             bash /tmp/check
             fails() { if bash /tmp/check > /dev/null 2>&1; then echo "check passed with $1"; exit 1; fi; }
-            useradd -M imageuser; fails "a deleted user back"; userdel imageuser
+            useradd -M imageuser; fails "a deleted user back"
+            echo imageuser > /etc/eeploi/admin-user; bash /tmp/check; rm /etc/eeploi/admin-user; userdel imageuser
             touch /etc/sudoers.d/90-cloud-init-users; fails "cloud-init'"'"'s sudo rule"; rm /etc/sudoers.d/90-cloud-init-users
-            touch /swapfile; echo "/swapfile none swap sw 0 0" >> /etc/fstab; fails "a swap file in fstab"
-            sed -i "/^\/swapfile /d" /etc/fstab; rm /swapfile
+            echo "deb https://repos-droplet.digitalocean.com/apt/droplet-agent main main" > /etc/apt/sources.list.d/droplet-agent.list
+            fails "droplet-agent'"'"'s apt source"; rm /etc/apt/sources.list.d/droplet-agent.list
+            touch /var/image-swap; echo "/var/image-swap none swap sw 0 0" >> /etc/fstab; fails "a swap file in fstab"
+            sed -i "/^\/var\/image-swap /d" /etc/fstab; rm /var/image-swap
             touch /etc/sysctl.d/90-image.conf; fails "a sysctl file of the image"; rm /etc/sysctl.d/90-image.conf
             sed -i "/^\/dev\/vdb9 /d" /etc/fstab
             bash /tmp/check'

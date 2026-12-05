@@ -2,24 +2,25 @@
 #    (D-32: the users the image made, with cloud-init's sudo rule for them; DigitalOcean's
 #    droplet-agent and its apt source; snapd and ModemManager; swap files; sysctl files no package
 #    owns. Kept: cloud-init, the network config and the provider's apt mirror. The users deleted
-#    are recorded in /etc/eeploi/image-users, so a run again deletes nobody else).
+#    are recorded in /etc/eeploi/image-users; a run again, with that record there, deletes no user,
+#    as any user then is eeploi's or the owner's).
 # D-31: a user an image brings in sudo is deleted here, before step 4 would stop on it.
 STEP='0. Clean baseline'
 image_record=/etc/eeploi/image-users
 [ ! -L "$image_record" ] || { echo "$image_record is a link, nothing changed" >&2; exit 1; }
 image_admin=''
 if [ -f /etc/eeploi/admin-user ] && [ ! -L /etc/eeploi/admin-user ]; then image_admin=$(cat /etc/eeploi/admin-user); fi
-touch "$image_record"
-chown root:root "$image_record"
-chmod 644 "$image_record"
 # Every user with a regular UID but the deploy user and the owner's admin user, with its home,
-# its own group and anything it runs.
-while IFS= read -r image_user; do
+# its own group and anything it runs. Only on the first run, before the record exists.
+[ -f "$image_record" ] || while IFS= read -r image_user; do
   pkill -KILL -u "$image_user" || true
   userdel -r -f "$image_user"
   echo "$image_user" >> "$image_record"
   echo "Deleted the image's user $image_user"
 done < <(awk -F: -v d="$DEPLOY_USER" -v a="$image_admin" '$3 >= 1000 && $3 < 65534 && $1 != d && $1 != a { print $1 }' /etc/passwd)
+touch "$image_record"
+chown root:root "$image_record"
+chmod 644 "$image_record"
 rm -f /etc/sudoers.d/90-cloud-init-users
 # A root agent of the provider's, and extras a server doesn't need.
 image_purge=()
