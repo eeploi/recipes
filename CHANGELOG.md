@@ -8,7 +8,7 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ### Changed
 
-- Step 11 sends its report over IPv4 (`curl -4`), and adds the server's public IPv6 to it as `ipv6`, next to `host_keys`: the first global address that is not temporary, deprecated, tentative or failed, nor private (`fc00::/7`). A server without one sends no `ipv6`; that is no failure. eeploi takes the IPv4 from where the report comes from (#95).
+- Step 11 sends its report over IPv4 (`curl -4`), and adds the server's public IPv6 to it as `ipv6`, next to `host_keys`: the first global address that is not temporary, deprecated, tentative or failed, nor in `fc00::/7`. A server without one sends no `ipv6`; that is no failure. eeploi takes the IPv4 from where the report comes from (#95).
 
 ## 0.10.0
 

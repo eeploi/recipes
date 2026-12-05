@@ -103,7 +103,8 @@ case_() {
 step_() {
   local name=$1 body=$2
   cat > "$tmp/ip-out"
-  run_ "$name" 200 "$step" || return 0
+  run_ "$name" 200 "REPORT_EVERY=1 REPORT_FOR=4
+    $step" || return 0
   if [ "$rc" -ne 0 ]; then
     echo "$name: exit $rc, not 0"
     fail=1
@@ -132,6 +133,8 @@ step_ 'step 11, with an IPv6' 'host_keys=ssh-ed25519+AAAA&ipv6=2001%3Adb8%3A%3A1
 2: eth0    inet6 2001:db8::2/64 scope global \       valid_lft forever preferred_lft forever
 IP
 step_ 'step 11, only addresses not to send' 'host_keys=ssh-ed25519+AAAA' <<'IP'
+2: eth0    inet6 2001:db8::7/64 scope global tentative \       valid_lft forever preferred_lft forever
+2: eth0    inet6 2001:db8::8/64 scope global dadfailed tentative \       valid_lft forever preferred_lft forever
 2: eth0    inet6 2001:db8::5/64 scope global temporary dynamic \       valid_lft 86000sec preferred_lft 14000sec
 2: eth0    inet6 fdaa::1/64 scope global \       valid_lft forever preferred_lft forever
 IP
