@@ -41,34 +41,55 @@ server=$!
 for _ in $(seq 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
 port=$(cat "$tmp/port")
 
-# report() as the server runs it, from the rendered first boot.
-report=$(bin/render.sh | sed -n '/^report() {$/,/^}$/p')
+# report() and step 11 as the server runs them, from one render of the first boot. Step 11 reads
+# the host keys from $tmp/ssh.
+rendered=$(bin/render.sh)
+report=$(sed -n '/^report() {$/,/^}$/p' <<< "$rendered")
+step=$(sed -n "/^STEP='11\. Report'$/,/^$/{s|/etc/ssh/|$tmp/ssh/|g;p;}" <<< "$rendered")
+[ -n "$report" ] && [ -n "$step" ] || { echo 'report() or step 11 is not in the render'; exit 1; }
+mkdir "$tmp/ssh" "$tmp/bin"
+echo 'ssh-ed25519 AAAA' > "$tmp/ssh/ssh_host_ed25519_key.pub"
+# A fake ip that prints $tmp/ip-out, and a curl that writes its arguments to $tmp/curl-args.
+cat > "$tmp/bin/ip" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = '-6 -o addr show scope global' ] && cat "$T/ip-out"
+SH
+cat > "$tmp/bin/curl" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$T/curl-args"
+PATH=${PATH#"$T/bin:"} exec curl "$@"
+SH
+chmod +x "$tmp/bin/ip" "$tmp/bin/curl"
 
 fail=0
+# run_ NAME CODES SCRIPT: runs SCRIPT after report(), while the fake eeploi answers CODES, and
+# shows its output. Sets rc to its exit; fails when the token is in the output.
+run_() {
+  echo "$2" > "$tmp/codes"
+  : > "$tmp/bodies"
+  PATH="$tmp/bin:$PATH" T=$tmp bash -c "
+    set -euo pipefail
+    REPORT_URL='http://127.0.0.1:$port/report/secret-token?signature=secret-signature'
+    $report
+    $3
+  " > "$tmp/out" 2>&1 && rc=0 || rc=$?
+  sed 's/^/  /' "$tmp/out"
+  ! grep -q secret "$tmp/out" || { echo "$1: the token is in the output"; fail=1; return 1; }
+}
+
 # case_ NAME CODES CAP EXPECT MIN MAX UP: with a cap of CAP seconds, report() exits EXPECT (0 or
 # 1) after MIN to MAX tries. The cap counts whole seconds, so it allows one try more or less. UP
 # is 1 when the fake eeploi listens, so it must have got the report on each try.
 case_() {
-  local name=$1 codes=$2 cap=$3 expect=$4 min=$5 max=$6 up=$7 rc tries
-  echo "$codes" > "$tmp/codes"
-  : > "$tmp/bodies"
-  bash -c "
-    set -euo pipefail
-    REPORT_URL='http://127.0.0.1:$port/report/secret-token?signature=secret-signature'
-    $report
-    REPORT_EVERY=1 REPORT_FOR=$cap
-    report --data-urlencode 'host_keys=ssh-ed25519 AAAA'
-  " > "$tmp/out" 2>&1 && rc=0 || rc=$?
-  sed 's/^/  /' "$tmp/out"
+  local name=$1 cap=$3 expect=$4 min=$5 max=$6 up=$7 tries
+  run_ "$name" "$2" "REPORT_EVERY=1 REPORT_FOR=$cap
+    report --data-urlencode 'host_keys=ssh-ed25519 AAAA'" || return 0
   tries=$(grep -c '^Report: try ' "$tmp/out" || true)
   if [ "$rc" -ne "$expect" ]; then
     echo "$name: exit $rc, not $expect"
     fail=1
   elif [ "$tries" -lt "$min" ] || [ "$tries" -gt "$max" ]; then
     echo "$name: $tries tries, not $min to $max"
-    fail=1
-  elif grep -q secret "$tmp/out"; then
-    echo "$name: the token is in the output"
     fail=1
   elif [ "$up" -eq 1 ] && [ "$(grep -cx 'host_keys=ssh-ed25519+AAAA' "$tmp/bodies")" -ne "$tries" ]; then
     echo "$name: eeploi did not get the report on each try"
@@ -78,42 +99,11 @@ case_() {
   fi
 }
 
-case_ 'taken at once' 200 30 0 1 1 1
-case_ 'taken after failures' '503 530 408 429 500 204' 30 0 6 6 1
-case_ 'refused at once' 410 30 1 1 1 1
-case_ 'refused after failures' '503 410' 30 1 2 2 1
-case_ 'a redirect' 302 30 1 1 1 1
-case_ 'eeploi down, the cap' 503 4 1 3 5 1
-
-# Step 11 as the server runs it, with the host keys from $tmp/ssh, a fake ip that prints
-# $tmp/ip-out, and a curl that writes its arguments to $tmp/curl-args before it runs.
-step=$(bin/render.sh | sed -n "/^STEP='11\. Report'$/,/^$/p" | sed "s|/etc/ssh/|$tmp/ssh/|g")
-mkdir "$tmp/ssh" "$tmp/bin"
-echo 'ssh-ed25519 AAAA' > "$tmp/ssh/ssh_host_ed25519_key.pub"
-cat > "$tmp/bin/ip" <<SH
-#!/usr/bin/env bash
-[ "\$*" = '-6 -o addr show scope global' ] && cat '$tmp/ip-out'
-SH
-cat > "$tmp/bin/curl" <<SH
-#!/usr/bin/env bash
-printf '%s\n' "\$@" > '$tmp/curl-args'
-exec '$(command -v curl)' "\$@"
-SH
-chmod +x "$tmp/bin/ip" "$tmp/bin/curl"
-
 # step_ NAME BODY: step 11, with ip printing stdin, sends BODY once, over IPv4.
 step_() {
-  local name=$1 body=$2 rc
+  local name=$1 body=$2
   cat > "$tmp/ip-out"
-  echo 200 > "$tmp/codes"
-  : > "$tmp/bodies"
-  PATH="$tmp/bin:$PATH" bash -c "
-    set -euo pipefail
-    REPORT_URL='http://127.0.0.1:$port/report/secret-token?signature=secret-signature'
-    $report
-    $step
-  " > "$tmp/out" 2>&1 && rc=0 || rc=$?
-  sed 's/^/  /' "$tmp/out"
+  run_ "$name" 200 "$step" || return 0
   if [ "$rc" -ne 0 ]; then
     echo "$name: exit $rc, not 0"
     fail=1
@@ -128,6 +118,12 @@ step_() {
   fi
 }
 
+case_ 'taken at once' 200 30 0 1 1 1
+case_ 'taken after failures' '503 530 408 429 500 204' 30 0 6 6 1
+case_ 'refused at once' 410 30 1 1 1 1
+case_ 'refused after failures' '503 410' 30 1 2 2 1
+case_ 'a redirect' 302 30 1 1 1 1
+case_ 'eeploi down, the cap' 503 4 1 3 5 1
 step_ 'step 11, with an IPv6' 'host_keys=ssh-ed25519+AAAA&ipv6=2001%3Adb8%3A%3A1' <<'IP'
 2: eth0    inet6 fd00::1/64 scope global \       valid_lft forever preferred_lft forever
 2: eth0    inet6 2001:db8::5/64 scope global temporary dynamic \       valid_lft 86000sec preferred_lft 14000sec
