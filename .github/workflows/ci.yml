@@ -362,6 +362,10 @@ jobs:
             fails_07 "lo sending redirects" "/proc/sys/net/ipv4/conf/lo/send_redirects is not 0"
             echo 0 > /proc/sys/net/ipv4/conf/lo/send_redirects
             bash /tmp/check-07
+            echo cubic > /proc/sys/net/ipv4/tcp_congestion_control
+            fails_07 "cubic" "tcp_congestion_control is not bbr"
+            bash <(bin/render.sh --step stack/07-updates.sh)
+            bash /tmp/check-07
             cp /etc/apt/apt.conf.d/52eeploi-unattended /tmp/52eeploi-unattended
             echo "Unattended-Upgrade::Origins-Pattern { \"origin=*\"; };" > /etc/apt/apt.conf.d/51zzz
             bash /tmp/check-07

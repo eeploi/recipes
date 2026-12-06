@@ -30,9 +30,15 @@ done
 for setting in 'net.ipv4.conf.*.accept_redirects = 0' 'net.ipv6.conf.*.accept_redirects = 0' \
   'net.ipv4.conf.*.send_redirects = 0' 'net.ipv4.conf.all.log_martians = 1' \
   'net.ipv4.conf.default.log_martians = 1' 'net.ipv6.conf.all.use_tempaddr = 0' \
-  'net.ipv6.conf.default.use_tempaddr = 0' 'net.ipv6.conf.*.use_tempaddr = 0'; do
+  'net.ipv6.conf.default.use_tempaddr = 0' 'net.ipv6.conf.*.use_tempaddr = 0' \
+  'net.core.default_qdisc = fq' 'net.ipv4.tcp_congestion_control = bbr'; do
   grep -qxF "$setting" /etc/sysctl.d/60-eeploi-network.conf || { echo "60-eeploi-network.conf: not $setting" >&2; exit 1; }
 done
+# D-32: BBR with fq. tcp_bbr loads at boot and is in use; default_qdisc only where the kernel
+# shows it (not in a container's own network namespace).
+[ "$(cat /etc/modules-load.d/60-eeploi-bbr.conf)" = tcp_bbr ] || { echo '60-eeploi-bbr.conf: not tcp_bbr' >&2; exit 1; }
+[ "$(cat /proc/sys/net/ipv4/tcp_congestion_control)" = bbr ] || { echo 'tcp_congestion_control is not bbr' >&2; exit 1; }
+[ ! -e /proc/sys/net/core/default_qdisc ] || [ "$(cat /proc/sys/net/core/default_qdisc)" = fq ] || { echo 'default_qdisc is not fq' >&2; exit 1; }
 # No interface takes or sends ICMP redirects or makes IPv6 temporary addresses; martians are
 # logged. An interface that goes away while this runs is skipped.
 # D-32: use_tempaddr stands in for the cloud image's own file, which step 0 deletes.
