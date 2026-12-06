@@ -8,7 +8,6 @@ first-boot first-boot/00-apt-timers.sh
 first-boot first-boot/00-image.sh
 first-boot first-boot/00-swap.sh
 first-boot first-boot/00-helper.sh
-first-boot ubuntu-26.04/01-php-source.sh
 window     ubuntu-26.04/01-packages.sh
 first-boot stack/02-deploy-user.sh
 first-boot stack/03-sudo.sh

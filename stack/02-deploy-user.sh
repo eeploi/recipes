@@ -6,7 +6,7 @@ if ! id "$DEPLOY_USER" > /dev/null 2>&1; then
   passwd -l "$DEPLOY_USER" > /dev/null
 fi
 # eeploi's key (DEPLOY_KEY), only from eeploi's own addresses (TRUSTED_IPS), no forwarding: an older
-# line for the same key is replaced. Written as the user itself: root never writes inside a home the
+# line for the same key is replaced. ~/.eeploi is eeploi's own folder (deploys), the user's alone. Written as the user itself: root never writes inside a home the
 # user controls.
 [ ! -L "/home/$DEPLOY_USER" ] || { echo "/home/$DEPLOY_USER is a link, nothing changed" >&2; exit 1; }
 read -ra deploy_ips <<< "$TRUSTED_IPS"
@@ -17,11 +17,11 @@ read -r deploy_type deploy_blob _ <<< "$DEPLOY_KEY"
 runuser -u "$DEPLOY_USER" -- bash -c '
 set -eu
 umask 077
-for path in "$3/.ssh" "$3/.ssh/authorized_keys"; do
+for path in "$3/.ssh" "$3/.eeploi" "$3/.ssh/authorized_keys"; do
   [ ! -L "$path" ] || { echo "$path is a link, nothing changed" >&2; exit 1; }
 done
-mkdir -p "$3/.ssh"
-chmod 700 "$3/.ssh"
+mkdir -p "$3/.ssh" "$3/.eeploi"
+chmod 700 "$3/.ssh" "$3/.eeploi"
 touch "$3/.ssh/authorized_keys"
 tmp=$(mktemp "$3/.ssh/.authorized_keys.XXXXXX")
 { grep -vF "$2" "$3/.ssh/authorized_keys" || true; echo "$1"; } > "$tmp"

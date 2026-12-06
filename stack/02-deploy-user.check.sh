@@ -2,6 +2,9 @@
 id "$DEPLOY_USER" >/dev/null
 passwd -S "$DEPLOY_USER" | awk '{ print $2 }' | grep -qx L
 [ -s "/home/$DEPLOY_USER/.ssh/authorized_keys" ]
+# eeploi's key line: only from its addresses, restricted. eeploi's own folder, the user's alone.
+grep -qE '^from="[0-9A-Fa-f.:/,]+",restrict (ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) ' "/home/$DEPLOY_USER/.ssh/authorized_keys"
+[ "$(stat -c '%F %U %a' "/home/$DEPLOY_USER/.eeploi")" = "directory $DEPLOY_USER 700" ]
 [ "$(cat /etc/cron.allow)" = "$(printf 'root\n%s' "$DEPLOY_USER")" ]
 cmp -s /etc/cron.allow /etc/at.allow
 # PHP-FPM's stock [www] pool, as FPM reads it after every file: on demand, two workers at most, a

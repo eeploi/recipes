@@ -22,7 +22,7 @@ RENDER_REPORT_URL=http://127.0.0.1:9/report bin/render.sh --bootstrap > "$tmp/bo
 # The user data's first files, up to and with first-boot/start.sh.
 sed -n '1,/^report_failure() {$/p' "$tmp/bootstrap" > /dev/null
 bin/render.sh --release-step stack/09-logs.sh > /dev/null
-values=$(sed -n "/^\[ ! -L \/etc\/eeploi \]/,/^EEPLOI_VALUES\$/p" "$tmp/bootstrap")
+values=$(sed -n '/^\[ ! -L \/etc\/eeploi \]/,/^EEPLOI_VALUES$/{p;/^EEPLOI_VALUES$/q;}' "$tmp/bootstrap")
 start=$(RENDER_REPORT_URL=http://127.0.0.1:9/report bin/render.sh --release-step stack/09-logs.sh | sed -n '/^# The start of the first boot/,/^set -euo pipefail$/p')
 [ -n "$values" ] && [ -n "$start" ] || fail "the values or start.sh are not in the render"
 

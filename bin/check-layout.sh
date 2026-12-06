@@ -14,8 +14,7 @@ cd "$(dirname "$0")/.." || exit 1
 # Steps without a check, by name. They only run at the first boot eeploi creates. Two talk to the
 # network (the helper download, the report to eeploi), so a read-only check has nothing to read;
 # D-31: the admin user is the owner's after the first boot, so no check judges it.
-# The PHP source's own check is part of step 1's (ubuntu-26.04/01-packages.check.sh).
-NO_CHECK='first-boot/00-helper.sh ubuntu-26.04/01-php-source.sh first-boot/04-admin-user.sh first-boot/11-report.sh'
+NO_CHECK='first-boot/00-helper.sh first-boot/04-admin-user.sh first-boot/11-report.sh'
 
 # The helper's rule for a path in a manifest (recipe-run), as in bin/build-release.sh.
 part='[A-Za-z0-9_][A-Za-z0-9._-]*'

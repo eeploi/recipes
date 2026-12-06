@@ -58,7 +58,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Decided:** 2026-11-21, #32 (PR #37)
 - **What:** PHP 8.5 comes from Ubuntu's archive. Another version (8.3, 8.4 on Ubuntu 26.04) comes from packages.sury.org/php, a fixed source with its signing key pinned. The Launchpad PPA goes.
 - **Why:** the PPA has no builds for 26.04, and its rsa1024 key is refused by apt there. sury.org is the same maintainer's archive.
-- **Where:** `ubuntu-26.04/01-php-source.sh`, `ubuntu-26.04/01-packages.sh`
+- **Where:** `ubuntu-26.04/01-packages.sh`
 
 ## D-6: Security updates only, and every update of a sury.org PHP
 
@@ -113,7 +113,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Decided:** 2026-11-21, PR #37
 - **What:** the pinned key `15058500A0235D97F5D10063B188E2B695BD4743` expires on 2028-02-04. A renewed key needs a new pin, in a new release.
 - **Why:** a pinned key is checked byte for byte, so it can't follow a renewal on its own.
-- **Where:** `ubuntu-26.04/01-php-source.sh`
+- **Where:** `ubuntu-26.04/01-packages.sh`
 
 ## D-13: A reload nginx takes, then rejects
 
@@ -296,7 +296,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - **Values:** steps read the first boot's values (`REPORT_URL`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`) from that file. They hold no `{name}` but the helper's five.
   - **After the call:** the user data deletes the file whatever the outcome.
   - **Failure reports:** a step that fails reports itself. The user data reports what fails outside a step. A marker in `/run` keeps it to one report a server.
-  - **Fixed in the files:** the npm pin and the PHP source (its own step, `ubuntu-26.04/01-php-source.sh`).
+  - **Fixed in the files:** the npm pin and the PHP source's codename; the PHP source is part of step 1 for any PHP but Ubuntu's own.
   - **`generic`:** a release for a server eeploi didn't create, the same without step 0's clean baseline.
   - **Gone:** the script run by hand.
 - **Why:** the user data had nearly reached a provider's 32 KiB limit, and grew with each step. Now its size doesn't depend on the number of steps. Every line that runs as root comes from a signed release, as updates already do. A first boot and an update run the same files in the same way.

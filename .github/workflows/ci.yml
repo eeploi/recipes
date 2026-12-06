@@ -37,8 +37,8 @@ jobs:
 
       # bin/check-layout.sh: every file in ubuntu-*/steps and ubuntu-*/bootstrap has a path the
       # helper takes (each part [A-Za-z0-9_][A-Za-z0-9._-]*), exists and is no link; each step sets
-      # STEP=, has its check (but the four in NO_CHECK, first-boot/00-helper.sh,
-      # ubuntu-26.04/01-php-source.sh, first-boot/04-admin-user.sh and first-boot/11-report.sh),
+      # STEP=, has its check (but the three in NO_CHECK, first-boot/00-helper.sh,
+      # first-boot/04-admin-user.sh and first-boot/11-report.sh),
       # one marker in markers and a row in the README's step table; the user data calls the helper;
       # an always step, every step of the release and first-boot/start.sh hold no other value than
       # {user}, {port}, {php}, {version} and {name}; a provider leaves out only steps of the
@@ -904,7 +904,7 @@ jobs:
             grep -q "^bash /recipes/bin/first-boot.sh " /root/user-data.sh
             timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:8099/; do sleep 1; done"
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.
-            timeout 1800 bash /root/user-data.sh || { rc=$?
+            timeout 1380 bash /root/user-data.sh || { rc=$?
               echo "the user data: exit $rc"; ps -ef --forest; systemctl list-jobs --no-pager || true
               tail -n 60 /var/log/apt/term.log /var/log/dpkg.log || true; cat /root/reports || true; exit "$rc"; }
             cat /root/reports
