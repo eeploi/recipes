@@ -6,6 +6,24 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.12.0
+
+### Added
+
+- `first-boot/00-image.sh` ("0. Clean baseline"), with its check, after the stop of apt's timers: every server starts the same whatever its provider's image brought. It deletes every user the image made (a regular UID, but the deploy user and the owner's admin user; only before eeploi-helper is there) with its group and its home when that is `/home/<name>`, and cloud-init's sudo rule (`/etc/sudoers.d/90-cloud-init-users`), and records their names in `/etc/eeploi/image-users`; purges `droplet-agent`, `droplet-agent-keyring` and `modemmanager` when installed and each goes alone (a purge that would take another package leaves it), and droplet-agent's apt source and pin; tells cloud-init not to log key fingerprints (`/etc/cloud/cloud.cfg.d/90-eeploi.cfg`), which fails on a deleted default user; turns off and deletes swap files in fstab but eeploi's; deletes the sysctl files in `/etc/sysctl.d` no package owns, locked ones too, but eeploi's. snapd stays. Its check fails when a deleted user, the sudo rule, one of those packages that could go alone, droplet-agent's source or pin, a swap file in fstab or such a sysctl file is there, or cloud-init's file is not step 0's (D-32).
+- `first-boot/00-swap.sh` ("0. Swap"), with its check, after the clean baseline and before the packages: eeploi's own swap file, `/eeploi-swap`, of 2 GB or a tenth of the root disk, whichever is less, read from the disk; on at once and in fstab. `vm.swappiness` 10 in `/etc/sysctl.d/60-eeploi-swap.conf`. Its check needs the file in use (`swapon --show`), root's and 0600, in fstab, and swappiness 10 in its file and in effect.
+- Releases for `digitalocean` and `vultr`, next to `hetzner`: a manifest for each.
+
+### Changed
+
+- Needs eeploi-helper 1.5.0 (`min-helper 1.5.0`), which reads `PROVIDER`.
+- Step 0 writes the provider to `/etc/eeploi/recipes.conf` as `PROVIDER=<name>`, from `{provider}` in the user data, after it checks the name by the helper's rule (a-z, 0-9 and inner -, at most 32); a bad one stops the step with nothing written. Its check needs the key, once, by that rule: the four keys `DEPLOY_USER`, `PHP`, `PROVIDER`, `SSH_PORT` (was three).
+- Step 10 restarts sshd through `ssh.socket` only when that is enabled, otherwise `ssh` alone: on an image that runs `ssh.service` (Vultr's), systemd refused the socket and the first boot failed. Its check also needs `ssh.socket` active where it is enabled.
+- Step 1 installs nginx, Redis, Supervisor, Node, npm, the database and PHP without recommended packages (`--no-install-recommends`): they brought a desktop terminal (alacritty), fonts, X11 tools and webpack. The first install line (fail2ban's few) is unchanged.
+- Step 7: TCP's BBR congestion control on every provider (`/etc/sysctl.d/60-eeploi-network.conf`; `tcp_bbr` loaded now and at boot, `/etc/modules-load.d/60-eeploi-bbr.conf`), as Vultr's image sets. Its check needs the line, the module file and bbr in effect. No fq qdisc: `default_qdisc` doesn't reach a card already up, and BBR paces itself (D-32).
+- Step 7: no IPv6 temporary addresses (`use_tempaddr = 0` for all, default and every interface in `/etc/sysctl.d/60-eeploi-network.conf`), as Ubuntu's cloud images set in a file of their own, which the clean baseline deletes: a server sends from its fixed address. Its check needs the lines and the value 0 on every interface (D-32).
+- The first boot no longer stops on a user the image brings in `sudo`: step 0 deletes it first. Step 4 and the admin step keep their stop, for a script run by hand (D-31, changed).
+
 ## 0.11.0
 
 ### Changed

@@ -9,7 +9,9 @@ rm -f /etc/apt/keyrings/ondrej.asc /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg 
 apt-get update -q
 apt-get install -yq curl gnupg ca-certificates unzip git ufw fail2ban unattended-upgrades needrestart acl minisign
 {php_source}
-apt-get install -yq nginx redis-server supervisor nodejs npm {database} \
+# Without recommends: here they brought a desktop terminal (alacritty), fonts, X11 tools and webpack;
+# every program a site needs is a dependency. The line above keeps its few (fail2ban's).
+apt-get install -yq --no-install-recommends nginx redis-server supervisor nodejs npm {database} \
   php$PHP-fpm php$PHP-cli php$PHP-common php$PHP-curl php$PHP-mbstring php$PHP-xml php$PHP-zip \
   php$PHP-bcmath php$PHP-intl php$PHP-gd php$PHP-redis php$PHP-mysql php$PHP-pgsql php$PHP-sqlite3
 npm install -g --no-audit --no-fund --fetch-retries=5 npm@{npm}

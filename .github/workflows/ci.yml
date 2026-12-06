@@ -18,7 +18,7 @@ concurrency:
 # with the helper's release key (key id A2C97024AB6219A8), pinned here, not read next to the release.
 env:
   UBUNTU_IMAGE: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
-  HELPER_TAG: v1.4.0
+  HELPER_TAG: v1.5.0
   HELPER_PUBKEY: RWSoGWKrJHDJoknVaEcX3dz5ew9zWZPqae2Qn2d3M+SGxNBT99NZGiLA
 
 jobs:
@@ -362,6 +362,10 @@ jobs:
             fails_07 "lo sending redirects" "/proc/sys/net/ipv4/conf/lo/send_redirects is not 0"
             echo 0 > /proc/sys/net/ipv4/conf/lo/send_redirects
             bash /tmp/check-07
+            echo cubic > /proc/sys/net/ipv4/tcp_congestion_control
+            fails_07 "cubic" "tcp_congestion_control is not bbr"
+            bash <(bin/render.sh --step stack/07-updates.sh)
+            bash /tmp/check-07
             cp /etc/apt/apt.conf.d/52eeploi-unattended /tmp/52eeploi-unattended
             echo "Unattended-Upgrade::Origins-Pattern { \"origin=*\"; };" > /etc/apt/apt.conf.d/51zzz
             bash /tmp/check-07
@@ -595,8 +599,9 @@ jobs:
             fails stack/09-logs.sh /etc/logrotate.d/eeploi "s/^    su .*/    su root root/" "su \$DEPLOY_USER"'
 
       # Step 0 runs only at a first boot, so it is named here. Then its check passes with a comment
-      # added, and fails on a key more, a key less, a key twice, another port, root as the user, and
-      # another mode of the file or its directory.
+      # added, and fails on a key more, a key less, a key twice, another port, root as the user, a
+      # provider the helper refuses, and another mode of the file or its directory. The step refuses
+      # such a provider and writes nothing.
       - name: values file, twice, then its check
         run: |
           docker exec twice bash -euc '
@@ -610,8 +615,70 @@ jobs:
             echo PHP=8.4 >> /etc/eeploi/recipes.conf; fails "a key twice"
             sed -i "s/^SSH_PORT=.*/SSH_PORT=10023/" /etc/eeploi/recipes.conf; fails "another port"
             sed -i "s/^DEPLOY_USER=.*/DEPLOY_USER=root/" /etc/eeploi/recipes.conf; fails "root as the user"
+            sed -i "s/^PROVIDER=.*/PROVIDER=Hetzner/" /etc/eeploi/recipes.conf; fails "a provider the helper refuses"
+            sed -i "/^PROVIDER=/d" /etc/eeploi/recipes.conf; fails "no provider"
+            cp -a /etc/eeploi/recipes.conf /tmp/conf
+            if sed "s/^PROVIDER=example\$/PROVIDER=-bad/" /tmp/step | bash > /dev/null 2>&1; then echo "step 0 took a bad provider"; exit 1; fi
+            cmp /etc/eeploi/recipes.conf /tmp/conf
             chmod 775 /etc/eeploi; fails "a directory others may change"
             chmod 600 /etc/eeploi/recipes.conf; fails "another mode"
+            bash /tmp/check'
+
+      # D-32: the clean baseline (first-boot/00-image.sh), twice, on an image with a user in sudo and
+      # cloud-init's sudo rule for it, droplet-agent's apt source, a swap file in fstab and a sysctl
+      # file no package owns: all gone, a partition's swap line kept; a run again deletes no user
+      # made since. Then its check
+      # fails with a deleted user back (not as the admin user), the sudo rule, droplet-agent's apt
+      # source, the swap file in fstab and a sysctl file of the image's own.
+      - name: clean baseline, twice, then its check
+        run: |
+          docker exec twice bash -euc '
+            gone() { if [ -e "$1" ]; then echo "$1 is there"; exit 1; fi; }
+            useradd -m -s /bin/bash -G sudo imageuser
+            mkdir -p /etc/sudoers.d /etc/sysctl.d /etc/apt/sources.list.d /etc/apt/preferences.d
+            printf "Package: *\nPin: origin repos-droplet.digitalocean.com\nPin-Priority: 100\n" > /etc/apt/preferences.d/droplet-agent.pref
+            echo "imageuser ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-cloud-init-users
+            echo "vm.swappiness = 1" > /etc/sysctl.d/90-image.conf
+            echo "deb https://repos-droplet.digitalocean.com/apt/droplet-agent main main" > /etc/apt/sources.list.d/droplet-agent.list
+            touch /var/image-swap
+            printf "/var/image-swap none swap sw 0 0\n/dev/vdb9 none swap sw 0 0\n" >> /etc/fstab
+            bin/run-twice.sh first-boot/00-image.sh
+            if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
+            gone /home/imageuser
+            gone /etc/sudoers.d/90-cloud-init-users
+            gone /var/image-swap
+            gone /etc/sysctl.d/90-image.conf
+            gone /etc/apt/sources.list.d/droplet-agent.list
+            gone /etc/apt/preferences.d/droplet-agent.pref
+            grep -qx "no_ssh_fingerprints: true" /etc/cloud/cloud.cfg.d/90-eeploi.cfg
+            grep -qx imageuser /etc/eeploi/image-users
+            grep -q "^/dev/vdb9 " /etc/fstab
+            if grep -q "^/var/image-swap " /etc/fstab; then echo "the swap file is in fstab"; exit 1; fi
+            # A user made after the first run stays.
+            useradd -M siteuser
+            bin/render.sh --step first-boot/00-image.sh > /tmp/image-step
+            bash /tmp/image-step > /dev/null
+            getent passwd siteuser > /dev/null
+            userdel siteuser
+            bin/render.sh --check first-boot/00-image.sh > /tmp/check
+            bash /tmp/check
+            fails() { if bash /tmp/check > /dev/null 2>&1; then echo "check passed with $1"; exit 1; fi; }
+            useradd -M imageuser; fails "a deleted user back"
+            echo imageuser > /etc/eeploi/admin-user; bash /tmp/check; rm /etc/eeploi/admin-user; userdel imageuser
+            touch /etc/sudoers.d/90-cloud-init-users; fails "cloud-init'"'"'s sudo rule"; rm /etc/sudoers.d/90-cloud-init-users
+            echo "deb https://repos-droplet.digitalocean.com/apt/droplet-agent main main" > /etc/apt/sources.list.d/droplet-agent.list
+            fails "droplet-agent'"'"'s apt source"; rm /etc/apt/sources.list.d/droplet-agent.list
+            echo "Pin: origin repos-droplet.digitalocean.com" > /etc/apt/preferences.d/droplet-agent.pref
+            fails "droplet-agent'"'"'s apt pin"; rm /etc/apt/preferences.d/droplet-agent.pref
+            cp /etc/cloud/cloud.cfg.d/90-eeploi.cfg /tmp/cfg; echo "users: []" >> /etc/cloud/cloud.cfg.d/90-eeploi.cfg
+            fails "another cloud-init file"; cp /tmp/cfg /etc/cloud/cloud.cfg.d/90-eeploi.cfg
+            touch /var/image-swap; echo "/var/image-swap none swap sw 0 0" >> /etc/fstab; fails "a swap file in fstab"
+            sed -i "/^\/var\/image-swap /d" /etc/fstab; rm /var/image-swap
+            touch /etc/sysctl.d/90-image.conf; fails "a sysctl file of the image"; rm /etc/sysctl.d/90-image.conf
+            sed -i "/^\/dev\/vdb9 /d" /etc/fstab
+            bash /tmp/check
+            # An image without users of its own leaves the record empty, and the check passes.
+            : > /etc/eeploi/image-users
             bash /tmp/check'
 
       # cloud-init after AppArmor (D-29: canonical/cloud-init#7210): the check fails with another
@@ -765,7 +832,10 @@ jobs:
                 openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init
           CMD ["/sbin/init"]
           DOCKERFILE
-          docker run -d --name server -e RENDER_PHP --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+          # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
+          # the container's overlay.
+          touch "$RUNNER_TEMP/eeploi-swap"
+          docker run -d --name server -e RENDER_PHP --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v "$PWD:/recipes:ro" -v "$RUNNER_TEMP/helper/ci:/helper:ro" -v "$RUNNER_TEMP/www:/www:ro" \
             -v /lib/modules:/lib/modules:ro -w /recipes server
           timeout 120 bash -c 'until docker exec server systemctl is-system-running 2>/dev/null | grep -qE "^(running|degraded)$"; do sleep 2; done'
@@ -779,16 +849,32 @@ jobs:
             chown deploy:deploy /home/deploy/.ssh/authorized_keys
             chmod 600 /home/deploy/.ssh/authorized_keys
             install -d -m 755 /etc/eeploi
+            # An image user in sudo, as on a provider image: the clean baseline (first-boot/00-image.sh,
+            # D-32) deletes it and every other user the image made, as at a first boot,
+            # before eeploi-helper is there.
+            useradd -m -s /bin/bash -G sudo,adm imageuser
+            bin/render.sh --step first-boot/00-image.sh > /root/image.sh
+            bash /root/image.sh
+            if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
+            [ -z "$(getent group sudo | cut -d: -f4)" ]
             echo DEPLOY_USER=deploy > /etc/eeploi/helper.conf
             install -m 755 /helper/eeploi-helper /usr/local/sbin/eeploi-helper
             echo "deploy ALL=(root) NOPASSWD: /usr/local/sbin/eeploi-helper" > /etc/sudoers.d/eeploi
             chmod 440 /etc/sudoers.d/eeploi
             visudo -cqf /etc/sudoers.d/eeploi
-            # The image may bring a user in sudo (the default user of cloud-init): step 4 refuses that, as
-            # on a provider image, so it leaves sudo first, by name in the log.
-            members=$(getent group sudo | cut -d: -f4)
-            echo "in sudo before step 4: ${members:-nobody}"
-            for user in ${members//,/ }; do gpasswd -d "$user" sudo > /dev/null; done
+            # The eeploi swap, as at a first boot, then its check; it fails with the swap off and with
+            # another swappiness, and the step puts both right.
+            bin/render.sh --step first-boot/00-swap.sh > /root/swap.sh
+            bin/render.sh --check first-boot/00-swap.sh > /root/swap-check.sh
+            bash /root/swap.sh
+            bash /root/swap-check.sh
+            swapoff /eeploi-swap
+            if bash /root/swap-check.sh > /dev/null 2>&1; then echo "the swap check passed with the swap off"; exit 1; fi
+            bash /root/swap.sh
+            sysctl -q -w vm.swappiness=60
+            if bash /root/swap-check.sh > /dev/null 2>&1; then echo "the swap check passed with swappiness 60"; exit 1; fi
+            bash /root/swap.sh
+            bash /root/swap-check.sh
             bin/render.sh --no-first-boot > /root/by-hand.sh
             bash /root/by-hand.sh
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.

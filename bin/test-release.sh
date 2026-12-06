@@ -196,8 +196,11 @@ left() {
   draft "$2"
 }
 
+# The key ids from minisign's comment line, which drops leading zeros; bin/release prints all 16.
 kid=$(sed -n '1s/.* //p' "$t/key.pub")
 hid=$(sed -n '1s/.* //p' "$t/helper.pub")
+while [ "${#kid}" -lt 16 ]; do kid=0$kid; done
+while [ "${#hid}" -lt 16 ]; do hid=0$hid; done
 # sha <file>: its SHA-256.
 sha() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 ci=.github/workflows/ci.yml
