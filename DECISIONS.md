@@ -204,7 +204,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2026-11-22, #46
-- **What:** each entry is one address: IPv4 bare or `/32`, IPv6 bare or `/128`, and IPv4 never written as IPv6 (`::ffff:…`). A range, a host name or anything else is refused, by the step before it writes and by its check. An empty list is valid.
+- **What:** each entry is one address: IPv4 bare or `/32`, IPv6 bare or `/128`, and IPv4 never written as IPv6 (`::ffff:…`). A range, a host name or anything else is refused, by the step before it writes and by its check. An empty list is refused too (changed on 2026-12-06, D-33: step 2's key line for eeploi needs at least one address; was: valid).
 - **Why:** a range in an ignore list switches fail2ban off for every address in it; `0.0.0.0/0` would switch it off entirely. eeploi's own addresses are single ones.
 - **Where:** `stack/06-fail2ban-trusted.sh`, `stack/06-fail2ban-trusted.check.sh`
 

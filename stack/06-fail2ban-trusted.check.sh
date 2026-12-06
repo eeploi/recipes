@@ -7,8 +7,8 @@ line=$(sed -n 2p "$f")
 read -ra trusted <<< "${line#'ignoreip = 127.0.0.1/8 ::1'}"
 cmp -s "$f" <(printf '[DEFAULT]\nignoreip = 127.0.0.1/8 ::1%s\n' "${trusted[*]:+ ${trusted[*]}}") \
   || { echo 'eeploi-trusted.conf: not the file the step writes' >&2; exit 1; }
-# D-23: one address each, IPv4 bare or /32, IPv6 bare or /128, no IPv4 written as IPv6. An empty
-# list is valid.
+# D-23: one address each, IPv4 bare or /32, IPv6 bare or /128, no IPv4 written as IPv6; at least one.
+[ "${#trusted[@]}" -gt 0 ] || { echo 'eeploi-trusted.conf: no address' >&2; exit 1; }
 python3 -I -c '
 import ipaddress, re, sys
 for n, a in enumerate(sys.argv[1:], 1):

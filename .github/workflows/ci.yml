@@ -105,7 +105,7 @@ jobs:
           manifest=dist/99.0.0/recipes-99.0.0-example-ubuntu-26.04.manifest
           for step in $(grep -hE '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/bootstrap ubuntu-26.04/steps); do
             check=${step%.sh}.check.sh
-            [ ! -f "$check" ] || grep -q "^file [0-9a-f]* $check\$" "$manifest" || { echo "no $check in the manifest"; exit 1; }
+            [ ! -f "$check" ] || grep -q "^file [0-9a-f]\{64\} $check\$" "$manifest" || { echo "no $check in the manifest"; exit 1; }
           done
           mkdir "$RUNNER_TEMP/package"
           tar -xzf dist/99.0.0/recipes-99.0.0.tar.gz -C "$RUNNER_TEMP/package"
@@ -480,13 +480,13 @@ jobs:
             bash <(bin/render.sh --check stack/06-fail2ban.sh)
             systemctl is-active fail2ban'
 
-      # eeploi's addresses (D-22, D-23), in a copy of the repo with {trusted_ips} filled in. Twice
+      # eeploi's addresses (D-22, D-23), with each list as TRUSTED_IPS (RENDER_TRUSTED_IPS). Twice
       # with two addresses: both jails ignore them, each jail still ignores what it did before, and
       # the second run changes nothing. A changed list replaces that file only, and the old
-      # address is ignored by no jail; an empty list is valid. A range, a host name, /128 on IPv4,
-      # IPv4 written as IPv6 and a broken jail elsewhere are refused, and the file stays as it was.
-      # The check fails with a range, a line more or a blank line more in the file, another mode,
-      # or an old file left aside. Last, the step and its check pass again, for the checks below.
+      # address is ignored by no jail. An empty list, a range, a host name, /128 on IPv4, IPv4
+      # written as IPv6 and a broken jail elsewhere are refused, and the file stays as it was.
+      # The check fails with a range, no address, a line more or a blank line more in the file,
+      # another mode, or an old file left aside. Last, the step and its check pass again, for the checks below.
       - name: fail2ban, eeploi's addresses
         run: |
           docker exec twice bash -euc '
@@ -521,11 +521,11 @@ jobs:
             none 203.0.113.10 || { echo "the old address is still ignored"; exit 1; }
             [ ! -e $f.new ]
             check
-            step ""
-            [ "$(cat $f)" = "$(printf "[DEFAULT]\nignoreip = 127.0.0.1/8 ::1")" ]
-            check
             step "203.0.113.10"
             cp -a $f /tmp/trusted.conf
+            if step "" 2> /tmp/out; then echo "step passed with no address"; exit 1; fi
+            grep -qxF "no address in the list, nothing changed" /tmp/out || { cat /tmp/out; exit 1; }
+            cmp $f /tmp/trusted.conf
             for bad in "203.0.113.0/24" "0.0.0.0/0" "2001:db8::/48" "203.0.113.10/128" "eeploi.example" "203.0.113.10,198.51.100.7" "::ffff:203.0.113.10"; do
               if step "$bad" 2> /tmp/out; then echo "step passed with $bad"; exit 1; fi
               grep -qxF "address 1 is not one IPv4 or IPv6 address, nothing changed" /tmp/out || { cat /tmp/out; exit 1; }
@@ -543,6 +543,7 @@ jobs:
               cp -a /tmp/trusted.conf $f
             }
             sed -i "2s|\$| 203.0.113.0/24|" $f; fails "a range" "address 2 is not one IPv4 or IPv6 address"
+            printf "[DEFAULT]\nignoreip = 127.0.0.1/8 ::1\n" > $f; fails "no address" "eeploi-trusted.conf: no address"
             echo "ignoreself = false" >> $f; fails "a line more" "not the file the step writes"
             echo >> $f; fails "a blank line more" "not the file the step writes"
             chmod 666 $f; fails "mode 666" "not root:root 644"

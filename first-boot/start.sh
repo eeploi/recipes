@@ -63,12 +63,13 @@ REPORT_FOR=1800
 REPORT_FROM=$(stat -c %Y "$FIRST_BOOT_CONF")
 REPORTED=/run/eeploi-first-boot-reported
 report() {
-  local try=0 code rc
+  local try=0 headers code rc
   while :; do
     try=$((try + 1))
     # The code is that of the last status line in the headers, none without an answer. Its first
     # three characters only, as a status line without a reason phrase ends in a CR.
-    code=$(curl -s -o /dev/null -D - --max-time 20 "$@" "$REPORT_URL" | awk '/^HTTP\//{ c = substr($2, 1, 3) } END { print c }') && rc=0 || rc=$?
+    headers=$(curl -s -o /dev/null -D - --max-time 20 "$@" "$REPORT_URL") && rc=0 || rc=$?
+    code=$(awk '/^HTTP\//{ c = substr($2, 1, 3) } END { print c }' <<< "$headers")
     echo "Report: try $try, HTTP ${code:-none}, curl $rc"
     case "$code" in
       2??) return 0 ;;
