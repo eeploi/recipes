@@ -294,10 +294,10 @@ ok "built from $short, the same bytes as from a tag on it"
 for f in "$out"/*; do printf '      %s\n' "${f##*/}"; done
 
 manifests=("$out"/*.manifest)
-for m in "${manifests[@]}"; do
-  # Prehashed (ED), never -l: -H asks for it, also where it is not the default.
-  minisign -S -H -s "$key" -m "$m" || fail "minisign did not sign ${m##*/}: nothing published"
-done
+# One call for every manifest, so the password is asked once; each gets its own .minisig, with its
+# own file name in the trusted comment. Prehashed (ED), never -l: -H asks for it, also where it is
+# not the default.
+minisign -S -H -s "$key" -m "${manifests[@]}" || fail "minisign did not sign the manifests: nothing published"
 verify "$out" || fail "the release does not verify against minisign.pub: nothing published"
 for m in "${manifests[@]}"; do ok "signed and verified: ${m##*/}"; done
 
