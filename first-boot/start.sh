@@ -4,29 +4,51 @@
 # cloud-init runs this without HOME, and Composer's installer refuses to run without it.
 export HOME=/root COMPOSER_HOME=/root/.config/composer
 
-# The first boot's values (first-boot/values.sh), read, never sourced: all eight, each once, in
-# their order, no other line.
-# REPORT_URL first, so a value that fails its check below is reported.
+# The first boot's values (first-boot/values.sh), read, never sourced. One rule a key: the key, a
+# space, then the pattern its whole value must match. Every key is required, each once, and no
+# other line; no CR or NUL anywhere. A new value is one line here and one in the file.
 FIRST_BOOT_CONF=/etc/eeploi/first-boot.conf
+IFS= read -r -d '' FIRST_BOOT_RULES <<'RULES' || true
+REPORT_URL ^https?://[!-~]+$
+RECIPES_VERSION ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,5})$
+PROVIDER ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$
+DEPLOY_USER ^[a-z][a-z0-9_-]{1,31}$
+SSH_PORT ^(22|1[0-9]{4}|2[0-9]{4}|3[01][0-9]{3}|32[0-6][0-9]{2}|327[0-5][0-9]|3276[0-7])$
+PHP ^[0-9]\.[0-9]$
+DEPLOY_KEY ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+( [^'"\\]*)?$
+TRUSTED_IPS ^[0-9A-Fa-f.:/ ]*[0-9A-Fa-f][0-9A-Fa-f.:/ ]*$
+RANGES ^( ?[0-9a-f.:]+/[0-9]+)+$
+DATABASE ^(mariadb-server|mysql-server|postgresql)?$
+ADMIN_USER ^[a-z]*$
+ADMIN_KEY ^[ -~]*$
+ADMIN_HASH ^[!-~]*$
+RULES
 # Until the report is there, a failure only takes the values file: without the URL nothing reports.
 trap '[ $? -eq 0 ] || rm -f "$FIRST_BOOT_CONF"' EXIT
-if [ ! -f "$FIRST_BOOT_CONF" ] || [ -L "$FIRST_BOOT_CONF" ] || [ "$(stat -c %U:%a "$FIRST_BOOT_CONF")" != root:600 ]; then
-  echo "$FIRST_BOOT_CONF is no file of root's alone: no first boot here" >&2
-  exit 1
-fi
-# shellcheck disable=SC2034 # the steps of the release read them
-REPORT_URL='' DEPLOY_KEY='' TRUSTED_IPS='' RANGES='' DATABASE='' ADMIN_USER='' ADMIN_KEY='' ADMIN_HASH='' FIRST_BOOT_SEEN=' '
-while IFS= read -r FIRST_BOOT_LINE || [ -n "$FIRST_BOOT_LINE" ]; do
-  [[ $FIRST_BOOT_LINE =~ ^(REPORT_URL|DEPLOY_KEY|TRUSTED_IPS|RANGES|DATABASE|ADMIN_USER|ADMIN_KEY|ADMIN_HASH)= ]] \
-    || { echo "a line in $FIRST_BOOT_CONF that is no value" >&2; exit 1; }
-  FIRST_BOOT_KEY=${FIRST_BOOT_LINE%%=*}
-  case "$FIRST_BOOT_SEEN" in *" $FIRST_BOOT_KEY "*) echo "$FIRST_BOOT_KEY is twice in $FIRST_BOOT_CONF" >&2; exit 1 ;; esac
-  FIRST_BOOT_SEEN+="$FIRST_BOOT_KEY "
-  printf -v "$FIRST_BOOT_KEY" '%s' "${FIRST_BOOT_LINE#*=}"
-done < "$FIRST_BOOT_CONF"
-[ "$FIRST_BOOT_SEEN" = ' REPORT_URL DEPLOY_KEY TRUSTED_IPS RANGES DATABASE ADMIN_USER ADMIN_KEY ADMIN_HASH ' ] \
-  || { echo "$FIRST_BOOT_CONF does not hold the eight values, in order" >&2; exit 1; }
-[[ $REPORT_URL =~ ^https?://[^[:space:]]+$ ]] || { echo "REPORT_URL in $FIRST_BOOT_CONF is no URL" >&2; exit 1; }
+first_boot_values() {
+  local LC_ALL=C line key value rule seen=' '
+  if [ ! -f "$FIRST_BOOT_CONF" ] || [ -L "$FIRST_BOOT_CONF" ] || [ "$(stat -c %U:%a "$FIRST_BOOT_CONF")" != root:600 ]; then
+    echo "$FIRST_BOOT_CONF is no file of root's alone: no first boot here" >&2
+    return 1
+  fi
+  # shellcheck disable=SC2094 # both only read it
+  tr -d '\000\r' < "$FIRST_BOOT_CONF" | cmp -s - "$FIRST_BOOT_CONF" || { echo "$FIRST_BOOT_CONF holds a CR or a NUL" >&2; return 1; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    key=${line%%=*} value=${line#*=} rule=''
+    if [[ $key =~ ^[A-Z][A-Z_]*$ ]] && [ "$key" != "$line" ]; then rule=$(grep -m 1 "^$key " <<< "$FIRST_BOOT_RULES" || true); fi
+    [ -n "$rule" ] || { echo "a line in $FIRST_BOOT_CONF that is no value" >&2; return 1; }
+    case "$seen" in *" $key "*) echo "$key is twice in $FIRST_BOOT_CONF" >&2; return 1 ;; esac
+    seen+="$key "
+    [[ $value =~ ${rule#* } ]] || { echo "$key in $FIRST_BOOT_CONF is not as it must be" >&2; return 1; }
+    printf -v "$key" '%s' "$value"
+  done < "$FIRST_BOOT_CONF"
+  while read -r key _; do
+    [ -n "$key" ] || continue
+    case "$seen" in *" $key "*) ;; *) echo "no $key in $FIRST_BOOT_CONF" >&2; return 1 ;; esac
+  done <<< "$FIRST_BOOT_RULES"
+  [ "$DEPLOY_USER" != root ] || { echo "DEPLOY_USER in $FIRST_BOOT_CONF is root" >&2; return 1; }
+}
+first_boot_values || exit 1
 
 # A step that fails tells eeploi which one, once, so eeploi doesn't wait for a report that never
 # comes. Only the step name and the last line the failing step printed go out (what failed, such
@@ -78,14 +100,3 @@ report_failure() {
 }
 # A failure also takes the values file: it holds the admin user's hash, and nothing runs after it.
 trap '[ $? -eq 0 ] || { report_failure; rm -f "$FIRST_BOOT_CONF"; }; rm -f "$OUTPUT"' EXIT
-
-# The other values, checked once the report is there. The admin user's three, its step checks.
-[[ $DEPLOY_KEY =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256)\ [A-Za-z0-9+/=]+(\ [^\'\"\\]*)?$ ]] || { echo "DEPLOY_KEY in $FIRST_BOOT_CONF is no public key" >&2; exit 1; }
-[[ $TRUSTED_IPS =~ ^[0-9A-Fa-f.:/\ ]*[0-9A-Fa-f][0-9A-Fa-f.:/\ ]*$ ]] || { echo "TRUSTED_IPS in $FIRST_BOOT_CONF holds no addresses, or more than addresses" >&2; exit 1; }
-# Each range as step 8's check reads it: lowercase, with its prefix length.
-read -ra FIRST_BOOT_RANGES <<< "$RANGES"
-[ "${#FIRST_BOOT_RANGES[@]}" -gt 0 ] || { echo "RANGES in $FIRST_BOOT_CONF holds no ranges" >&2; exit 1; }
-for FIRST_BOOT_RANGE in "${FIRST_BOOT_RANGES[@]}"; do
-  [[ $FIRST_BOOT_RANGE =~ ^[0-9a-f.:]+/[0-9]+$ ]] || { echo "RANGES in $FIRST_BOOT_CONF holds more than ranges" >&2; exit 1; }
-done
-case "$DATABASE" in '' | mariadb-server | mysql-server | postgresql) ;; *) echo "DATABASE in $FIRST_BOOT_CONF is no database eeploi installs" >&2; exit 1 ;; esac

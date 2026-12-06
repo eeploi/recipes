@@ -1,12 +1,13 @@
 # The user data of a new server on Ubuntu 26.04, in order: what must run before eeploi-helper can
-# run the release, the one call, and the report of the host keys. eeploi fills in the values.
+# run the release, the one call, and the report of the host keys. eeploi fills in only the first
+# boot's values, as one base64 string ({values}), and the helper's download ({helper_download}).
 # D-33: the root lock, apt's retries and timers, recipes.conf and the helper before the call. The
 # root lock first, before anything that can fail.
 stack/start.sh
 first-boot/00-lock-root.sh
+ubuntu-26.04/start.sh
 first-boot/values.sh
 first-boot/start.sh
-stack/values.sh
 stack/00-values.sh
 stack/00-apt-retries.sh
 first-boot/00-apt-timers.sh

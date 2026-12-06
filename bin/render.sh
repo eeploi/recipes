@@ -2,7 +2,8 @@
 # Prints what a server runs, with example values, for CI and for a look.
 # - With no option, the whole first boot as one script, so shellcheck sees the code as it runs: the
 #   user data (ubuntu-26.04/bootstrap), with its call to eeploi-helper (first-boot/run.sh) replaced
-#   by the steps of the release (ubuntu-26.04/steps) in order, an empty line between each file.
+#   by the values and the steps of the release (ubuntu-26.04/steps) in order, an empty line between
+#   each file.
 # - --bootstrap: the user data, as eeploi renders it.
 # - --release-step FILE: one step of the release as eeploi-helper runs it at a first boot: start.sh,
 #   the values, first-boot/start.sh, then the step under set -euo pipefail, with only the values the
@@ -17,8 +18,10 @@
 # The example values: deploy, port 10022, PHP 8.4 (RENDER_PHP sets another; 26.04's own, 8.5, makes
 # step 1 add no other source), provider example, release 99.0.0, an example admin user (owner) with
 # a throwaway key and the SHA-512 hash of "password", documentation addresses for eeploi's own and
-# Cloudflare's. RENDER_REPORT_URL sets the report URL and RENDER_TRUSTED_IPS eeploi's addresses
-# (step 6's own tests try others), both for CI.
+# Cloudflare's. RENDER_REPORT_URL sets the report URL, RENDER_TRUSTED_IPS eeploi's addresses (step
+# 6's own tests try others) and RENDER_ADMIN=none leaves out the admin user, all for CI.
+# The user data gets the first boot's values as eeploi gives them: the whole first-boot.conf as one
+# base64 string ({values}).
 # Usage: bin/render.sh [--bootstrap | --release-step FILE | --step FILE | --checks | --check FILE]
 # D-33: the user data, then the release.
 set -euo pipefail
@@ -40,14 +43,20 @@ admin_user=owner
 admin_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIEmC/f+J4ZMdKp4Jy37bThWozo62Xuw9SsDXSxvbt3E owner@laptop.example'
 # shellcheck disable=SC2016 # a crypt hash, not an expansion
 admin_hash='$6$exampleexample$Ox2TRf0.q3KVDMIFVBE4dniCf5I4OV7qOoQtxlUuWEQJD/CxHjmmU0LqZ8BY.ytqoNvVpOQc.zPxLujzP4ut6/'
+[ "${RENDER_ADMIN:-}" != none ] || admin_user='' admin_key='' admin_hash=''
+
+# The first boot's values file, as eeploi writes it: one KEY=value a line.
+first_boot_conf() {
+  printf 'REPORT_URL=%s\nRECIPES_VERSION=99.0.0\nPROVIDER=example\nDEPLOY_USER=deploy\nSSH_PORT=10022\nPHP=%s\n' "$report_url" "$php"
+  printf 'DEPLOY_KEY=%s\nTRUSTED_IPS=%s\nRANGES=%s\nDATABASE=mariadb-server\n' "$deploy_key" "$trusted_ips" "$ranges"
+  printf 'ADMIN_USER=%s\nADMIN_KEY=%s\nADMIN_HASH=%s\n' "$admin_user" "$admin_key" "$admin_hash"
+}
+values_b64=$(first_boot_conf | base64 | tr -d '\n')
 
 # The values the helper fills, on a live server and in the release at a first boot: the only ones in
 # --step of an always step and in --release-step. bin/check-layout.sh renders each always step with
 # --step, so this is the one list of them.
 helper_values="s/\{user\}/deploy/g; s/\{port\}/10022/g; s/\{php\}/$php/g; s/\{version\}/26.04/g; s/\{name\}/shop.example/g"
-
-# Every value but the helper's and the first boot's data: the user data's.
-bootstrap_values='s/\{provider\}/example/g; s/\{recipes_version\}/99.0.0/g'
 
 # --step on a step that isn't always: the first boot's values, as first-boot/start.sh leaves them.
 helper_only=0
@@ -59,16 +68,7 @@ render() {
   if [ "$helper_only" -eq 1 ]; then
     out=$(sed -E -e "$helper_values" "$1")
   else
-    out=$(sed -E -e 's/^\{[a-z_]+\}$//' -e "$helper_values" -e "$bootstrap_values" "$1")
-    # Data, put in as it is: no sed, so no character in a value means anything.
-    out=${out//'{report_url}'/"$report_url"}
-    out=${out//'{deploy_key}'/"$deploy_key"}
-    out=${out//'{trusted_ips}'/"$trusted_ips"}
-    out=${out//'{ranges}'/"$ranges"}
-    out=${out//'{database}'/mariadb-server}
-    out=${out//'{admin_user}'/"$admin_user"}
-    out=${out//'{admin_key}'/"$admin_key"}
-    out=${out//'{admin_hash}'/"$admin_hash"}
+    out=$(sed -E -e 's/^\{[a-z_]+\}$//' -e "$helper_values" -e "s|\\{values\\}|$values_b64|g" "$1")
   fi
   printf '%s\n' "$out"
   # A {name} left over is a value this script doesn't know. ${name} and $x{name} are bash.
@@ -105,8 +105,10 @@ if [ "$mode" = --step ]; then
   if [ "$helper_only" -eq 0 ]; then
     # shellcheck disable=SC2016 # printed for the step's shell
     printf '\n# The first boot'\''s values, in place of first-boot/start.sh (bin/render.sh --step).\nexport HOME=/root COMPOSER_HOME=/root/.config/composer\n'
-    printf 'REPORT_URL=%q DEPLOY_KEY=%q TRUSTED_IPS=%q RANGES=%q DATABASE=mariadb-server\n' \
-      "$report_url" "$deploy_key" "$trusted_ips" "$ranges"
+    while IFS= read -r line; do
+      case "$line" in ADMIN_*) continue ;; esac
+      printf '%s=%q\n' "${line%%=*}" "${line#*=}"
+    done < <(first_boot_conf)
     echo "ADMIN_USER='' ADMIN_KEY='' ADMIN_HASH=''"
   fi
   emit "$step"
@@ -151,6 +153,8 @@ fi
 [ -z "$mode" ] || { echo "Usage: bin/render.sh [--bootstrap | --release-step FILE | --step FILE | --checks | --check FILE]" >&2; exit 2; }
 while IFS= read -r file; do
   if [ "$file" = first-boot/run.sh ]; then
+    # The values, as the helper puts them in front of each step.
+    emit stack/values.sh
     while IFS= read -r release; do emit "$release"; done < <(entries ubuntu-26.04/steps | grep -E '/[0-9]{2}-[^/]*\.sh$')
   else
     emit "$file"

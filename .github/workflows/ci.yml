@@ -765,9 +765,10 @@ jobs:
       - name: PHP source, apt-get update tried again
         run: docker run --rm -v "$PWD:/recipes:ro" -w /recipes twice bin/test-php-source.sh
 
-      # The first boot's values in a fresh container: written root's and 0600 by the user data, read
-      # by first-boot/start.sh as given and never as bash, refused when the file or a value is wrong,
-      # and a failure reported once a server (bin/test-first-boot.sh).
+      # The first boot's values in a fresh container: written root's and 0600 by the user data from
+      # one base64 string, read by first-boot/start.sh as given and never as bash; a value with a
+      # quote, a newline and a here-document's end line runs nothing; the file refused, and deleted,
+      # when it or a value is wrong; a failure reported once a server (bin/test-first-boot.sh).
       - name: first boot, its values
         run: docker run --rm -v "$PWD:/recipes:ro" -w /recipes twice bin/test-first-boot.sh
 
@@ -902,9 +903,8 @@ jobs:
                   self.send_header(\"Content-Length\", \"0\")
                   self.end_headers()
           http.server.HTTPServer((\"127.0.0.1\", 8099), Handler).serve_forever()"
-            RENDER_REPORT_URL=http://127.0.0.1:8099/report bin/render.sh --bootstrap > /root/user-data.sh
-            sed -i -e "s/^ADMIN_\(USER\|KEY\|HASH\)=.*/ADMIN_\1=/" \
-              -e "s|^/usr/local/sbin/eeploi-helper first-boot 99.0.0 example |bash /recipes/bin/first-boot.sh 99.0.0 example |" /root/user-data.sh
+            RENDER_ADMIN=none RENDER_REPORT_URL=http://127.0.0.1:8099/report bin/render.sh --bootstrap > /root/user-data.sh
+            sed -i "s|^/usr/local/sbin/eeploi-helper first-boot |bash /recipes/bin/first-boot.sh |" /root/user-data.sh
             grep -q "^bash /recipes/bin/first-boot.sh " /root/user-data.sh
             timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:8099/; do sleep 1; done"
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.

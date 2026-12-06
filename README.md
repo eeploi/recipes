@@ -29,7 +29,7 @@ A new server runs a small script once, as root, at its first boot (cloud-init us
 
 Two lists, each in the order its files run:
 
-- **`ubuntu-26.04/bootstrap`: the user data.** eeploi renders it with its values, an empty line between each file. It holds only what must run before eeploi-helper can run the release, the one call to it (`first-boot/run.sh`) and the report of the host keys after it. It writes the first boot's values to `/etc/eeploi/first-boot.conf`, which `first-boot/start.sh` reads, and deletes it after the call.
+- **`ubuntu-26.04/bootstrap`: the user data.** eeploi renders it, an empty line between each file, filling in only the first boot's values as one base64 string and the helper's download (Values). It holds only what must run before eeploi-helper can run the release, the one call to it (`first-boot/run.sh`) and the report of the host keys after it. It writes the first boot's values to `/etc/eeploi/first-boot.conf`, which `first-boot/start.sh` reads, and deletes it after the call.
 - **`ubuntu-26.04/steps`: the release.** At a first boot eeploi-helper runs every step (`eeploi-helper first-boot VERSION PROVIDER`), each as a script of its own: `stack/start.sh`, `stack/values.sh`, `first-boot/start.sh`, then the step under `set -euo pipefail`. On a live server it runs only the `always` steps, without `first-boot/start.sh` (`recipe-run VERSION PROVIDER`). Either way it fills in only `{user}`, `{port}`, `{php}`, `{version}` and `{name}`.
 
 Each step sets `STEP` to its number and name, so a failure reports the step it failed in.
@@ -37,7 +37,7 @@ Each step sets `STEP` to its number and name, so a failure reports the step it f
 | Step | File | Does |
 |---|---|---|
 | 0 | `first-boot/00-lock-root.sh` | User data, first. Locks root's password and records that it did (`/etc/eeploi/root-locked`) |
-| 0 | `stack/00-values.sh` | User data. Writes the values to `/etc/eeploi/recipes.conf` (Values): `DEPLOY_USER`, `SSH_PORT`, `PHP` and `PROVIDER` (`{provider}`, by the helper's name rule, checked before anything is written) |
+| 0 | `stack/00-values.sh` | User data. Writes the values to `/etc/eeploi/recipes.conf` (Values): `DEPLOY_USER`, `SSH_PORT`, `PHP` and `PROVIDER` (from the first boot's values, by the helper's name rule, checked before anything is written) |
 | 0 | `stack/00-apt-retries.sh` | User data, and again in the release. apt tries a dropped connection five more times; an install or upgrade waits up to five minutes for dpkg's lock |
 | 0 | `ubuntu-26.04/00-cloud-init.sh` | cloud-init-local starts after AppArmor (`/etc/systemd/system/cloud-init-local.service.d/10-after-apparmor.conf`), so it doesn't race the rename of the network card at boot; a workaround for canonical/cloud-init#7210 (D-29) |
 | 0 | `first-boot/00-apt-timers.sh` | User data. Stops apt's daily timers for the rest of the first boot and waits up to five minutes for a daily job already running, as `apt-get update` doesn't wait for apt's lock; they stay enabled, and the reboot after the first boot starts them again |
@@ -60,7 +60,7 @@ Each step sets `STEP` to its number and name, so a failure reports the step it f
 | 10 | `stack/10-start.sh` | Starts the services, checks SSH listens on IPv4 |
 | 11 | `first-boot/11-report.sh` | User data, after the release. Sends the host keys and the server's public IPv6, if any, to eeploi over IPv4, every 30 seconds until eeploi takes or refuses them |
 
-`stack/start.sh`, `first-boot/start.sh`, `stack/values.sh`, `first-boot/values.sh` and `first-boot/run.sh` are no steps: they set the shell options, the reports to eeploi and the values, and call the helper. Nor is `stack/fingerprint.sh` (Fingerprint), which is not part of a server's script, nor are the probes ([PROBES.md](PROBES.md)).
+`stack/start.sh`, `ubuntu-26.04/start.sh` (the user data's root and Ubuntu check), `first-boot/start.sh`, `stack/values.sh`, `first-boot/values.sh` and `first-boot/run.sh` are no steps: they set the shell options, the reports to eeploi and the values, and call the helper. Nor is `stack/fingerprint.sh` (Fingerprint), which is not part of a server's script, nor are the probes ([PROBES.md](PROBES.md)).
 
 ## Markers
 
@@ -129,21 +129,23 @@ A CI change updates the comments in `ci.yml`. This section changes only when wha
 
 ## Values
 
-eeploi fills in the user data's values before it goes to the server:
+The user data holds no value as shell code. eeploi fills in only two things:
 
-- `{name}` inside a line is one value, such as `{user}`, `{port}`, `{provider}` or `{recipes_version}`.
-- `{report_url}`, `{deploy_key}`, `{trusted_ips}`, `{ranges}`, `{database}`, `{admin_user}`, `{admin_key}` and `{admin_hash}` are data in a quoted here-document (`first-boot/values.sh`), never bash. None may hold a newline. All three admin values empty means no admin user.
-- `{helper_download}`, alone on its line, stands for the lines that download eeploi-helper and check it, which eeploi renders itself.
+- `{values}`: the whole `/etc/eeploi/first-boot.conf`, as one base64 string in single quotes, which `first-boot/values.sh` decodes into the file (root's, 0600) before anything reads it.
+- `{helper_download}`, alone on its line: the lines that download eeploi-helper and check it, which eeploi renders itself.
 
-The user data writes those eight to `/etc/eeploi/first-boot.conf` as `KEY=value` lines (`REPORT_URL`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`). The file is root's, 0600, and goes once the release has run, or at the first failure. A failure before the report URL is read sends no report. `first-boot/start.sh` reads it, never sources it, and stops on:
+`first-boot.conf` holds one `KEY=value` a line:
+- `REPORT_URL`, `RECIPES_VERSION`, `PROVIDER`, `DEPLOY_USER`, `SSH_PORT`, `PHP`;
+- `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`;
+- `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH` (all three empty: no admin user).
 
-- a file someone else may read;
-- a key twice, a key it doesn't know, or one of the eight missing;
-- a report URL that isn't one;
-- a deploy key that isn't a bare public key;
-- addresses or ranges holding anything but addresses, or none;
-- a range not lowercase with its prefix length;
-- a database eeploi doesn't install (`mariadb-server`, `mysql-server`, `postgresql` or none).
+`first-boot/start.sh` reads the file line by line and never sources it. Its rules, one line per key (the key and the pattern its whole value must match):
+- every key is required, each once;
+- no other line;
+- no CR or NUL anywhere;
+- the deploy user is not root.
+
+A new value is one line in the file and one rule. A file that breaks a rule stops the first boot before the report URL is read, so no report goes out. The file is deleted then, after the release has run, or at the first failure.
 
 In the release, the helper fills in only `{user}`, `{port}`, `{php}`, `{version}` and `{name}`.
 

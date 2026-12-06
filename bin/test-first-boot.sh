@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Tests the first boot's values (first-boot/values.sh) and their reader (first-boot/start.sh), as
 # root in a throwaway container. For CI only.
-# - The user data writes /etc/eeploi/first-boot.conf, root's, 0600, and start.sh reads every value
-#   as it was given, a key with shell in it as text.
-# - start.sh stops on a file another may read, a link, a key twice, a key it doesn't know, a line
-#   that is no value (and deletes the file), a value missing, a report URL that is none, and on a deploy key, addresses, ranges or database
-#   it doesn't take.
+# - The user data writes /etc/eeploi/first-boot.conf, root's, 0600, from one base64 string, and
+#   start.sh reads every value as it was given, a key with shell in it as text.
+# - A value with a quote, a newline and the old here-document's end line in it runs nothing: the
+#   user data writes it as data, and start.sh refuses the file.
+# - start.sh stops on a file another may read, a link, a CR, a NUL, a key twice, a key it doesn't
+#   know, a line that is no value, a value missing, and on each value that breaks its rule. Each of
+#   these deletes the file, and sends no report: the URL isn't read yet.
 # - A failure is reported once a server: the first process that fails reports, the next doesn't. A
 #   failure deletes the values file.
 # The report goes to a port nothing listens on, with the file's time an hour back, so each report
@@ -20,25 +22,43 @@ conf=/etc/eeploi/first-boot.conf
 reported=/run/eeploi-first-boot-reported
 
 RENDER_REPORT_URL=http://127.0.0.1:9/report bin/render.sh --bootstrap > "$tmp/bootstrap"
-values=$(echo 'mkdir -p /etc/eeploi'; sed -n '/^rm -f \/etc\/eeploi\/first-boot.conf$/,/^EEPLOI_VALUES$/{p;/^EEPLOI_VALUES$/q;}' "$tmp/bootstrap")
+# first-boot/values.sh as the user data runs it, from the line that clears the file to the one that
+# writes it.
+values=$(echo 'mkdir -p /etc/eeploi'; sed -n '/^rm -f \/etc\/eeploi\/first-boot.conf$/,/base64 -d > \/etc\/eeploi\/first-boot.conf)$/p' "$tmp/bootstrap")
+grep -q 'base64 -d' <<< "$values" || fail "first-boot/values.sh is not in the user data"
 start=$(cat first-boot/start.sh)
-grep -q '^EEPLOI_VALUES$' <<< "$values" || fail "first-boot/values.sh is not in the user data"
 
-# reads: start.sh, then the values it read, one a line.
+# reads [SCRIPT]: start.sh, then SCRIPT, then the values it read, one a line.
 reads() {
   bash -c "set -euo pipefail
 $start
-printf '%s\n' \"\$REPORT_URL\" \"\$DEPLOY_KEY\" \"\$TRUSTED_IPS\" \"\$RANGES\" \"\$DATABASE\" \"\$ADMIN_USER\" \"\$ADMIN_KEY\" \"\$ADMIN_HASH\"" 2>&1
+${1:-}
+printf '%s\n' \"\$REPORT_URL\" \"\$DEPLOY_KEY\" \"\$TRUSTED_IPS\" \"\$RANGES\" \"\$DATABASE\" \"\$ADMIN_USER\" \"\$ADMIN_KEY\" \"\$ADMIN_HASH\" \"\$PROVIDER\" \"\$RECIPES_VERSION\"" 2>&1
 }
-# stops NAME: start.sh stops, and says why, with the file as it is now.
+# stops NAME: start.sh stops, says why, sends no report and deletes the file.
 stops() {
   rm -f "$reported"
-  [ ! -f "$conf" ] || touch -d '-1 hour' "$conf"
   if out=$(reads); then echo "$out"; fail "start.sh took $1"; fi
-  echo "$1: stopped: $(grep -v '^Report: ' <<< "$out" | tail -n 1)"
+  echo "$1: stopped: $(tail -n 1 <<< "$out")"
+  if grep -q '^Report: ' <<< "$out"; then echo "$out"; fail "$1: a report without the URL read"; fi
+  if [ -e "$conf" ] || [ -L "$conf" ]; then fail "$1: the values file is still there"; fi
 }
 fresh() { bash -c "set -euo pipefail
 $values"; }
+# with LINE...: the user data's values with each KEY=value line given in place of its own, written
+# as eeploi does, through one base64 string.
+with() {
+  local old conf_text b64
+  old=$(sed -n "s/.*printf '%s' '\([A-Za-z0-9+\/=]*\)'.*/\1/p" <<< "$values")
+  conf_text=$(base64 -d <<< "$old")
+  for line; do
+    conf_text=$(LINE=$line awk 'BEGIN { l = ENVIRON["LINE"]; k = l; sub(/=.*/, "", k) }
+      index($0, k "=") == 1 { print l; done = 1; next } { print } END { if (!done) print l }' <<< "$conf_text")
+  done
+  b64=$(printf '%s\n' "$conf_text" | base64 | tr -d '\n')
+  bash -c "set -euo pipefail
+${values//"$old"/"$b64"}"
+}
 
 fresh
 [ "$(stat -c '%U:%G %a' "$conf")" = 'root:root 600' ] || fail "first-boot.conf is not root's, 0600"
@@ -48,36 +68,48 @@ grep -qx 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIEmC/f+J4ZMdKp4Jy37bThWozo62Xuw9S
 grep -qx '203.0.113.10 2001:db8::10/128' <<< "$out" || fail "TRUSTED_IPS is not the one given"
 # shellcheck disable=SC2016 # a crypt hash, not an expansion
 grep -qx '\$6\$exampleexample\$.*' <<< "$out" || fail "ADMIN_HASH is not the one given"
+grep -qx example <<< "$out" || fail "PROVIDER is not the one given"
+grep -qx 99.0.0 <<< "$out" || fail "RECIPES_VERSION is not the one given"
+
 # A key comment with shell in it stays text.
-fresh
 # shellcheck disable=SC2016 # the $ is the test
-sed -i 's|^ADMIN_KEY=.*|ADMIN_KEY=ssh-ed25519 AAAA $(touch /tmp/ran) `touch /tmp/ran`|' "$conf"
+with 'ADMIN_KEY=ssh-ed25519 AAAA $(touch /tmp/ran) `touch /tmp/ran`'
 out=$(reads) || { echo "$out"; fail "start.sh refused a key comment with shell in it"; }
 [ ! -e /tmp/ran ] || fail "a value ran as bash"
 
+# A value with a quote, a newline and the old here-document's end line, then shell: written as data,
+# never run, and the file refused.
+with "ADMIN_KEY=ssh-ed25519 AAAA it's"$'\nEEPLOI_VALUES\ntouch /tmp/ran\n'"'; touch /tmp/ran; '"
+[ ! -e /tmp/ran ] || fail "a value ran as bash in the user data"
+stops "a value with a newline"
+[ ! -e /tmp/ran ] || fail "a value ran as bash"
+
 fresh; chmod 644 "$conf"; stops "a file others may read"
-fresh; mv "$conf" "$conf.real"; ln -s "$conf.real" "$conf"; stops "a link"; rm -f "$conf" "$conf.real"
+fresh; mv "$conf" "$conf.real"; ln -s "$conf.real" "$conf"; stops "a link"; rm -f "$conf.real"
+fresh; printf 'PHP=8.4\r\n' >> "$conf"; stops "a CR"
+fresh; printf 'X=\0\n' >> "$conf"; stops "a NUL"
 fresh; echo 'DATABASE=postgresql' >> "$conf"; stops "a key twice"
 fresh; echo 'HELPER=1' >> "$conf"; stops "a key it doesn't know"
 fresh; echo '# a comment' >> "$conf"; stops "a line that is no value"
-[ ! -e "$conf" ] || fail "the values file is still there after a failure before the report"
 fresh; sed -i '/^DATABASE=/d' "$conf"; stops "a value missing"
-fresh; sed -i 's|^REPORT_URL=.*|REPORT_URL=file:///etc/shadow|' "$conf"; stops "a report URL that is none"
-fresh; sed -i 's|^DEPLOY_KEY=.*|DEPLOY_KEY=command="sh" ssh-ed25519 AAAA|' "$conf"; stops "a deploy key with options"
-fresh; sed -i 's|^TRUSTED_IPS=.*|TRUSTED_IPS=203.0.113.10 *|' "$conf"; stops "an address with a glob"
-fresh; sed -i 's|^RANGES=.*|RANGES=|' "$conf"; stops "no ranges"
-fresh; sed -i 's|^RANGES=.*|RANGES=192.0.2.0/24;reboot|' "$conf"; stops "a range with more"
-fresh; sed -i 's|^DATABASE=.*|DATABASE=sqlite3|' "$conf"; stops "another database"
+for bad in 'REPORT_URL=file:///etc/shadow' 'REPORT_URL=https://eeploi.example/a b' 'RECIPES_VERSION=0.13' \
+  'PROVIDER=Hetzner' 'PROVIDER=-x' 'DEPLOY_USER=root' 'DEPLOY_USER=Deploy' 'SSH_PORT=2222' 'SSH_PORT=32768' 'PHP=8' \
+  'DEPLOY_KEY=command="sh" ssh-ed25519 AAAA' 'TRUSTED_IPS=203.0.113.10 *' 'TRUSTED_IPS=' 'RANGES=' \
+  'RANGES=192.0.2.0/24;reboot' 'RANGES=192.0.2.0' 'RANGES=2400:CB00::/32' 'DATABASE=sqlite3' 'ADMIN_USER=Owner'; do
+  with "$bad"
+  stops "$bad"
+done
 
-# Reported once: the first failing process reports and leaves the marker, the next reports nothing.
-fresh; sed -i 's|^DATABASE=.*|DATABASE=sqlite3|' "$conf"; touch -d '-1 hour' "$conf"
+# Reported once: once the URL is read, the first failing process reports, deletes the file and
+# leaves the marker; the next reports nothing.
 rm -f "$reported"
-out=$(reads) && fail "start.sh took another database"
+fresh; touch -d '-1 hour' "$conf"
+out=$(reads 'STEP=Test; false') && fail "a failing step passed"
 grep -q '^Report: try 1, ' <<< "$out" || { echo "$out"; fail "the first failure did not report"; }
 [ -e "$reported" ] || fail "no marker after the report"
 [ ! -e "$conf" ] || fail "the values file is still there after a failure"
-fresh; sed -i 's|^DATABASE=.*|DATABASE=sqlite3|' "$conf"; touch -d '-1 hour' "$conf"
-out=$(reads) && fail "start.sh took another database"
+fresh; touch -d '-1 hour' "$conf"
+out=$(reads 'STEP=Test; false') && fail "a failing step passed"
 if grep -q '^Report: ' <<< "$out"; then echo "$out"; fail "a second failure reported again"; fi
 rm -f "$reported" "$conf"
 echo "first boot: values ok"

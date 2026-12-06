@@ -72,6 +72,22 @@ for steps in ubuntu-*/steps; do
   done < <(grep -vE '^(#|$)' "$steps")
 done
 
+# D-33: the user data holds no value as shell code. Its files hold only {values}, the first boot's
+# values as one base64 string in single quotes (first-boot/values.sh), and {helper_download}, whole
+# lines eeploi renders; a file in both lists holds the helper's values only, as checked above.
+for list in ubuntu-*/bootstrap; do
+  # shellcheck disable=SC2094 # bad() only prints
+  while IFS= read -r file; do
+    [ -f "$file" ] || continue
+    ! grep -qxF "$file" "${list%/bootstrap}/steps" || continue
+    # shellcheck disable=SC2016 # the $ is in a regex
+    ! grep -qvE '^(\{values\}|\{helper_download\})$' < <(grep -oE '(^|[^$A-Za-z0-9_])\{[a-z_]+\}' "$file" | grep -oE '\{[a-z_]+\}') \
+      || bad "$file" "is in the user data, and holds a value other than {values} and {helper_download}"
+  done < <(grep -vE '^(#|$)' "$list")
+done
+grep -qxF "(umask 077 && printf '%s' '{values}' | base64 -d > /etc/eeploi/first-boot.conf)" first-boot/values.sh \
+  || bad first-boot/values.sh "does not write {values} as one base64 string in single quotes"
+
 # Each line in providers: a name, then the steps of the release it leaves out, if any.
 # shellcheck disable=SC2094 # bad() only prints
 while read -r provider word rest || [ -n "$provider" ]; do

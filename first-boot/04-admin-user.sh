@@ -3,6 +3,7 @@
 # D-31: sudo, a key line without options, verified once here, no check.
 STEP='4. Admin user'
 # The values as data, never as bash, from the user data (first-boot/start.sh), as they are.
+# shellcheck disable=SC2153 # set by first-boot/start.sh
 admin_user=$ADMIN_USER admin_key=$ADMIN_KEY admin_hash=$ADMIN_HASH
 admin_fail() { echo "No admin user made: $1" >&2; exit 1; }
 admin_record=/etc/eeploi/admin-user
