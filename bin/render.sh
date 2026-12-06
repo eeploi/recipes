@@ -89,8 +89,11 @@ emit() {
 # entries LIST: its files, without comments and empty lines.
 entries() { grep -vE '^(#|$)' "$1" || true; }
 
+# The files the release runs in front of each step: the entries of its list that are no step.
+release_start() { entries ubuntu-26.04/steps | grep -vE '/[0-9]{2}-[^/]*\.sh$'; }
+
 if [ "$mode" = --release-step ]; then
-  for file in stack/start.sh stack/values.sh first-boot/start.sh; do emit "$file"; done
+  while IFS= read -r file; do emit "$file"; done < <(release_start)
   echo
   echo 'set -euo pipefail'
   render "$step"
@@ -148,10 +151,7 @@ fi
 [ -z "$mode" ] || { echo "Usage: bin/render.sh [--bootstrap | --release-step FILE | --step FILE | --checks | --check FILE]" >&2; exit 2; }
 while IFS= read -r file; do
   if [ "$file" = first-boot/run.sh ]; then
-    while IFS= read -r release; do
-      case "$release" in stack/start.sh | stack/values.sh | first-boot/start.sh) continue ;; esac
-      emit "$release"
-    done < <(entries ubuntu-26.04/steps)
+    while IFS= read -r release; do emit "$release"; done < <(entries ubuntu-26.04/steps | grep -E '/[0-9]{2}-[^/]*\.sh$')
   else
     emit "$file"
   fi

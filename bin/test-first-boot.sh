@@ -19,12 +19,9 @@ conf=/etc/eeploi/first-boot.conf
 reported=/run/eeploi-first-boot-reported
 
 RENDER_REPORT_URL=http://127.0.0.1:9/report bin/render.sh --bootstrap > "$tmp/bootstrap"
-# The user data's first files, up to and with first-boot/start.sh.
-sed -n '1,/^report_failure() {$/p' "$tmp/bootstrap" > /dev/null
-bin/render.sh --release-step stack/09-logs.sh > /dev/null
 values=$(sed -n '/^\[ ! -L \/etc\/eeploi \]/,/^EEPLOI_VALUES$/{p;/^EEPLOI_VALUES$/q;}' "$tmp/bootstrap")
-start=$(RENDER_REPORT_URL=http://127.0.0.1:9/report bin/render.sh --release-step stack/09-logs.sh | sed -n '/^# The start of the first boot/,/^set -euo pipefail$/p')
-[ -n "$values" ] && [ -n "$start" ] || fail "the values or start.sh are not in the render"
+start=$(cat first-boot/start.sh)
+[ -n "$values" ] || fail "first-boot/values.sh is not in the user data"
 
 # reads: start.sh, then the values it read, one a line.
 reads() {

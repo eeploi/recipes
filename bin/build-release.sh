@@ -101,58 +101,61 @@ versions() {
 
 sha() { sha256sum "$tmp/tree/$1" | cut -d' ' -f1; }
 
-# The steps a provider leaves out: the words after "without" on its line in providers.
-without() { awk -v p="$1" '$1 == p && $2 == "without" { for (i = 3; i <= NF; i++) print $i }' "$tmp/tree/providers"; }
+# provider_without, the steps a provider leaves out.
+# shellcheck source=bin/release-values.sh
+. bin/release-values.sh
 
 paths=()
 for list in "$tmp"/tree/ubuntu-*/steps; do
   os=$(basename "$(dirname "$list")")
-  for provider; do
-    # The steps in run order, but those the provider leaves out, then every other file a run reads:
-    # start.sh, the values, first-boot/start.sh, the checks of those steps and of the user data's
-    # (bootstrap), the probes and the fingerprint.
-    body=$tmp/$os.$provider.body
-    skip=" $(without "$provider" | tr '\n' ' ') "
-    files=()
-    checks=()
-    probes=()
-    while IFS= read -r file || [ -n "$file" ]; do
-      case "$file" in '' | '#'*) continue ;; esac
-      case "$skip" in *" $file "*) continue ;; esac
-      name=${file##*/}
-      case "$name" in
-        [0-9][0-9]-*.sh)
-          read -r marker flags < <(awk -v f="$file" '$1 !~ /^#/ && $2 == f { print $1, ($3 == "" ? "-" : $3) }' "$tmp/tree/markers") ||
-            { echo "$file has no marker in markers" >&2; exit 1; }
-          echo "step $(sha "$file") $marker $(versions "$file") $flags $file"
-          [ ! -f "$tmp/tree/${file%.sh}.check.sh" ] || checks+=("${file%.sh}.check.sh")
-          paths+=("$file")
-          ;;
-        *) files+=("$file") ;;
-      esac
-    done < "$list" > "$body"
-    # A check of a step only the user data runs, once.
-    while IFS= read -r file; do
-      case "${file##*/}" in [0-9][0-9]-*.sh) ;; *) continue ;; esac
-      check=${file%.sh}.check.sh
-      [ -f "$tmp/tree/$check" ] || continue
-      case " ${checks[*]-} " in *" $check "*) ;; *) checks+=("$check") ;; esac
-    done < <(entries "${list%/steps}/bootstrap")
-    # The probes, in the order of their list.
-    # A while loop, not mapfile: bin/release runs this in macOS's bash 3.2 too.
-    while IFS= read -r file; do probes+=("$file"); done < <(entries "$tmp/tree/$os/probes")
-    [ -f "$tmp/tree/stack/fingerprint.sh" ] || { echo "stack/fingerprint.sh is not in $src" >&2; exit 1; }
-    for file in "${files[@]}" ${checks[@]+"${checks[@]}"} ${probes[@]+"${probes[@]}"} stack/fingerprint.sh; do
-      echo "file $(sha "$file") $file"
-      paths+=("$file")
-    done >> "$body"
+  # The steps in run order, then every other file a run reads: start.sh, the values,
+  # first-boot/start.sh, the checks of those steps and of the user data's (bootstrap), the probes
+  # and the fingerprint. Once, for every provider.
+  body=$tmp/$os.body
+  files=()
+  checks=()
+  probes=()
+  while IFS= read -r file || [ -n "$file" ]; do
+    case "$file" in '' | '#'*) continue ;; esac
+    name=${file##*/}
+    case "$name" in
+      [0-9][0-9]-*.sh)
+        read -r marker flags < <(awk -v f="$file" '$1 !~ /^#/ && $2 == f { print $1, ($3 == "" ? "-" : $3) }' "$tmp/tree/markers") ||
+          { echo "$file has no marker in markers" >&2; exit 1; }
+        echo "step $(sha "$file") $marker $(versions "$file") $flags $file"
+        [ ! -f "$tmp/tree/${file%.sh}.check.sh" ] || checks+=("${file%.sh}.check.sh")
+        paths+=("$file")
+        ;;
+      *) files+=("$file") ;;
+    esac
+  done < "$list" > "$body"
+  # A check of a step only the user data runs, once.
+  while IFS= read -r file; do
+    case "${file##*/}" in [0-9][0-9]-*.sh) ;; *) continue ;; esac
+    check=${file%.sh}.check.sh
+    [ -f "$tmp/tree/$check" ] || continue
+    case " ${checks[*]-} " in *" $check "*) ;; *) checks+=("$check") ;; esac
+  done < <(entries "${list%/steps}/bootstrap")
+  # The probes, in the order of their list.
+  # A while loop, not mapfile: bin/release runs this in macOS's bash 3.2 too.
+  while IFS= read -r file; do probes+=("$file"); done < <(entries "$tmp/tree/$os/probes")
+  [ -f "$tmp/tree/stack/fingerprint.sh" ] || { echo "stack/fingerprint.sh is not in $src" >&2; exit 1; }
+  for file in "${files[@]}" ${checks[@]+"${checks[@]}"} ${probes[@]+"${probes[@]}"} stack/fingerprint.sh; do
+    echo "file $(sha "$file") $file"
+    paths+=("$file")
+  done >> "$body"
 
+  # Per provider: without the steps it leaves out (providers), and their checks.
+  for provider; do
     {
       echo 'format 1'
       echo "release $version"
       echo "target $provider $os"
       echo "min-helper $min_helper"
-      cat "$body"
+      awk -v skip=" $(provider_without "$provider" "$tmp/tree/providers" | tr '\n' ' ') " '
+        $1 == "step" && index(skip, " " $NF " ") { next }
+        $1 == "file" { s = $NF; sub(/\.check\.sh$/, ".sh", s); if (s != $NF && index(skip, " " s " ")) next }
+        { print }' "$body"
     } > "$build/recipes-$version-$provider-$os.manifest"
   done
 done

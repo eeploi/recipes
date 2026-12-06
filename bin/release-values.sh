@@ -63,3 +63,7 @@ providers_list() {
   [ -z "$dup" ] || { echo "$dup is there twice"; return 1; }
   printf '%s\n' "${names[@]}"
 }
+
+# provider_without <name> <file>: the steps of the release that provider leaves out, one per line:
+# the words after "without" on its line in providers. None for a provider not in the file.
+provider_without() { awk -v p="$1" '$1 == p && $2 == "without" { for (i = 3; i <= NF; i++) print $i }' "$2"; }

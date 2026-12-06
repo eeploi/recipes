@@ -57,17 +57,20 @@ for list in ubuntu-*/steps ubuntu-*/bootstrap; do
   done < "$list"
 done
 
-# The user data next to each list of steps calls the helper. Every step of the release, and
-# first-boot/start.sh, renders with the helper's values alone.
+# The user data next to each list of steps calls the helper. Every file of the release (the steps,
+# start.sh, the values and first-boot/start.sh) holds no {name} but the helper's five, the values
+# bin/render.sh fills with helper_values. ${name} and $x{name} are bash.
 for steps in ubuntu-*/steps; do
   grep -qxF first-boot/run.sh "${steps%/steps}/bootstrap" || bad "${steps%/steps}/bootstrap" "does not call the helper (first-boot/run.sh)"
   grep -qxF first-boot/start.sh "$steps" || bad "$steps" "has no first-boot/start.sh"
+  # shellcheck disable=SC2094 # bad() only prints
   while IFS= read -r file; do
     [ -f "$file" ] || continue
-    bin/render.sh --release-step "$file" > /dev/null 2>&1 || bad "$file" "is in the release, and holds a value the helper does not fill"
-  done < <(grep -E '/[0-9][0-9]-[^/]*\.sh$' "$steps")
+    # shellcheck disable=SC2016 # the $ is in a regex
+    ! grep -qvE '\{(user|port|php|version|name)\}$' < <(grep -oE '(^|[^$A-Za-z0-9_])\{[a-z_]+\}' "$file") \
+      || bad "$file" "is in the release, and holds a value the helper does not fill"
+  done < <(grep -vE '^(#|$)' "$steps")
 done
-bin/render.sh --release-step stack/09-logs.sh > /dev/null 2>&1 || bad first-boot/start.sh "holds a value the helper does not fill"
 
 # Each line in providers: a name, then the steps of the release it leaves out, if any.
 # shellcheck disable=SC2094 # bad() only prints

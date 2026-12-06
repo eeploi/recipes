@@ -68,10 +68,11 @@ jobs:
           shellcheck -e SC1091 "$RUNNER_TEMP/first-boot.sh"
           bin/render.sh --bootstrap > "$RUNNER_TEMP/user-data.sh"
           shellcheck -e SC1091 "$RUNNER_TEMP/user-data.sh"
+          mkdir "$RUNNER_TEMP/release"
           grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps | while read -r step; do
-            bin/render.sh --release-step "$step" > "$RUNNER_TEMP/release-step.sh"
-            shellcheck -e SC1091,SC2034 "$RUNNER_TEMP/release-step.sh" || { echo "$step, as the helper runs it"; exit 1; }
+            bin/render.sh --release-step "$step" > "$RUNNER_TEMP/release/${step//\//_}"
           done
+          shellcheck -e SC1091,SC2034 "$RUNNER_TEMP"/release/*
 
       # The checks read the values, so they run as one script with them.
       - name: shellcheck, the checks
@@ -100,8 +101,9 @@ jobs:
             <(grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps | grep -vxF first-boot/00-image.sh)
           if grep -q ' first-boot/00-image' dist/99.0.0/recipes-99.0.0-generic-ubuntu-26.04.manifest; then echo 'generic has the clean baseline'; exit 1; fi
           manifest=dist/99.0.0/recipes-99.0.0-example-ubuntu-26.04.manifest
-          for check in first-boot/00-lock-root.check.sh stack/00-values.check.sh first-boot/00-apt-timers.check.sh first-boot/00-image.check.sh; do
-            grep -q "^file [0-9a-f]* $check\$" "$manifest" || { echo "no $check in the manifest"; exit 1; }
+          for step in $(grep -hE '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/bootstrap ubuntu-26.04/steps); do
+            check=${step%.sh}.check.sh
+            [ ! -f "$check" ] || grep -q "^file [0-9a-f]* $check\$" "$manifest" || { echo "no $check in the manifest"; exit 1; }
           done
           mkdir "$RUNNER_TEMP/package"
           tar -xzf dist/99.0.0/recipes-99.0.0.tar.gz -C "$RUNNER_TEMP/package"
@@ -249,7 +251,7 @@ jobs:
           echo '# {report_url}' >> first-boot/start.sh
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed {report_url} in first-boot/start.sh'; exit 1; fi
           echo "$out"
-          grep -qxF 'first-boot/start.sh: holds a value the helper does not fill' <<< "$out"
+          grep -qxF 'first-boot/start.sh: is in the release, and holds a value the helper does not fill' <<< "$out"
           git checkout -q first-boot/start.sh
           echo 'generic without first-boot/00-helper.sh' >> providers
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a provider without a step of the user data'; exit 1; fi
@@ -909,7 +911,7 @@ jobs:
               tail -n 60 /var/log/apt/term.log /var/log/dpkg.log || true; cat /root/reports || true; exit "$rc"; }
             cat /root/reports
             [ "$(grep -c . /root/reports)" = 1 ]
-            grep -q "^host_keys=ssh-" /root/reports
+            grep -qE "^host_keys=(ssh|ecdsa)-" /root/reports
             if [ -e /etc/eeploi/first-boot.conf ]; then echo "first-boot.conf is still there"; exit 1; fi
             if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
             [ -z "$(getent group sudo | cut -d: -f4)" ]

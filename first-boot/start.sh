@@ -71,7 +71,7 @@ report_failure() {
   fi
   report --data-urlencode "failed=$STEP" --data-urlencode "error=$line" || true
 }
-trap '[ $? -eq 0 ] || report_failure' EXIT
+trap '[ $? -eq 0 ] || report_failure; rm -f "$OUTPUT"' EXIT
 
 # The other values, checked once the report is there. The admin user's three, its step checks.
 [[ $DEPLOY_KEY =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256)\ [A-Za-z0-9+/=]+(\ [^\'\"\\]*)?$ ]] || { echo "DEPLOY_KEY in $FIRST_BOOT_CONF is no public key" >&2; exit 1; }
