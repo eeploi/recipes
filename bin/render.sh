@@ -143,7 +143,7 @@ trap 'echo "  $BASH_COMMAND" >&2' ERR
 OPEN
     render "$check"
     echo "); result \$? $check"
-  done < <(entries ubuntu-26.04/bootstrap; entries ubuntu-26.04/steps)
+  done < <({ entries ubuntu-26.04/bootstrap; entries ubuntu-26.04/steps; } | awk '!seen[$0]++')
   [ "$mode" != --check ] || [ "$found" -eq 1 ] || { echo "$step has no check in ubuntu-26.04/bootstrap or steps" >&2; exit 2; }
   # shellcheck disable=SC2016 # the $ is for the checks script
   echo 'exit "$fail"'
