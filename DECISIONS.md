@@ -310,4 +310,4 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - Every check runs at the first boot, and a failed check fails it.
   - The steps read their values from a file the user data wrote, as data, checked by `first-boot/start.sh` and again by each step.
   - The report window counts from that file's time.
-- **Where:** `ubuntu-26.04/bootstrap`, `first-boot/values.sh`, `first-boot/start.sh`, `first-boot/run.sh`, `first-boot/00-helper.sh`, `providers`, `bin/render.sh`
+- **Where:** `ubuntu-26.04/bootstrap`, `first-boot/values.sh`, `first-boot/start.sh`, `first-boot/run.sh`, `first-boot/00-helper.sh`, `bin/render.sh`
