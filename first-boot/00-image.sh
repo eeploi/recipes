@@ -1,7 +1,8 @@
 # 0. The image's extras go, so every server starts the same whatever its provider's image brought
 #    (D-32: the users the image made, with cloud-init's sudo rule for them; DigitalOcean's
-#    droplet-agent and its apt source; snapd and ModemManager; swap files; sysctl files no package
-#    owns. Kept: cloud-init, the network config and the provider's apt mirror. The users deleted
+#    droplet-agent, its keyring, apt source and pin; ModemManager; swap files; sysctl files no package
+#    owns; no key fingerprints of a deleted default user in cloud-init's boot. Kept: cloud-init, the
+#    network config, the provider's apt mirror and snapd (its purge takes ubuntu-server-minimal). The users deleted
 #    are recorded in /etc/eeploi/image-users. Users go only before eeploi-helper is there and while
 #    there is no record: on a server eeploi set up, any user is eeploi's or the owner's).
 # D-31: a user an image brings in sudo is deleted here, before step 4 would stop on it.
@@ -27,14 +28,21 @@ touch "$image_record"
 chown root:root "$image_record"
 chmod 644 "$image_record"
 rm -f /etc/sudoers.d/90-cloud-init-users
-# A root agent of the provider's, and extras a server doesn't need.
-image_purge=()
-for image_pkg in droplet-agent snapd modemmanager; do
-  [ "$(dpkg-query -W -f '${db:Status-Status}' "$image_pkg" 2> /dev/null)" != installed ] || image_purge+=("$image_pkg")
+# A root agent of the provider's, and ModemManager, each only when it goes alone: a purge that
+# would take another package (a metapackage such as ubuntu-server-minimal) leaves it installed.
+for image_pkg in droplet-agent droplet-agent-keyring modemmanager; do
+  [ "$(dpkg-query -W -f '${db:Status-Status}' "$image_pkg" 2> /dev/null)" = installed ] || continue
+  if [ "$(apt-get -s purge "$image_pkg" | awk '$1 == "Purg" { print $2 }')" = "$image_pkg" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get purge -yq "$image_pkg"
+  else
+    echo "Kept $image_pkg: its purge would take other packages"
+  fi
 done
-[ "${#image_purge[@]}" -eq 0 ] || DEBIAN_FRONTEND=noninteractive apt-get purge -yq "${image_purge[@]}"
-# droplet-agent's own apt source, which the package doesn't remove.
-{ grep -lsE 'repos-droplet\.digitalocean\.com' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources || true; } | xargs -r rm -f
+# droplet-agent's own apt source and pin, which the package doesn't remove.
+{ grep -lsE 'repos-droplet\.digitalocean\.com' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources /etc/apt/preferences.d/* || true; } | xargs -r rm -f
+# cloud-init keeps the image's default user and logs its keys' fingerprints at every boot; with the
+# user deleted, that module fails and so does cloud-init's boot. Nothing needs those lines.
+printf '%s\n' 'no_ssh_fingerprints: true' | install -D -m 644 /dev/stdin /etc/cloud/cloud.cfg.d/90-eeploi.cfg
 # Swap files in fstab: off, out of fstab, deleted. A swap partition stays, and eeploi's own
 # (/eeploi-swap, the next step). Takes effect at once.
 while IFS= read -r image_swap; do

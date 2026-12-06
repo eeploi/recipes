@@ -631,7 +631,8 @@ jobs:
           docker exec twice bash -euc '
             gone() { if [ -e "$1" ]; then echo "$1 is there"; exit 1; fi; }
             useradd -m -s /bin/bash -G sudo imageuser
-            mkdir -p /etc/sudoers.d /etc/sysctl.d /etc/apt/sources.list.d
+            mkdir -p /etc/sudoers.d /etc/sysctl.d /etc/apt/sources.list.d /etc/apt/preferences.d
+            printf "Package: *\nPin: origin repos-droplet.digitalocean.com\nPin-Priority: 100\n" > /etc/apt/preferences.d/droplet-agent.pref
             echo "imageuser ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-cloud-init-users
             echo "vm.swappiness = 1" > /etc/sysctl.d/90-image.conf
             echo "deb https://repos-droplet.digitalocean.com/apt/droplet-agent main main" > /etc/apt/sources.list.d/droplet-agent.list
@@ -644,6 +645,8 @@ jobs:
             gone /var/image-swap
             gone /etc/sysctl.d/90-image.conf
             gone /etc/apt/sources.list.d/droplet-agent.list
+            gone /etc/apt/preferences.d/droplet-agent.pref
+            grep -qx "no_ssh_fingerprints: true" /etc/cloud/cloud.cfg.d/90-eeploi.cfg
             grep -qx imageuser /etc/eeploi/image-users
             grep -q "^/dev/vdb9 " /etc/fstab
             if grep -q "^/var/image-swap " /etc/fstab; then echo "the swap file is in fstab"; exit 1; fi
@@ -661,10 +664,17 @@ jobs:
             touch /etc/sudoers.d/90-cloud-init-users; fails "cloud-init'"'"'s sudo rule"; rm /etc/sudoers.d/90-cloud-init-users
             echo "deb https://repos-droplet.digitalocean.com/apt/droplet-agent main main" > /etc/apt/sources.list.d/droplet-agent.list
             fails "droplet-agent'"'"'s apt source"; rm /etc/apt/sources.list.d/droplet-agent.list
+            echo "Pin: origin repos-droplet.digitalocean.com" > /etc/apt/preferences.d/droplet-agent.pref
+            fails "droplet-agent'"'"'s apt pin"; rm /etc/apt/preferences.d/droplet-agent.pref
+            cp /etc/cloud/cloud.cfg.d/90-eeploi.cfg /tmp/cfg; echo "users: []" >> /etc/cloud/cloud.cfg.d/90-eeploi.cfg
+            fails "another cloud-init file"; cp /tmp/cfg /etc/cloud/cloud.cfg.d/90-eeploi.cfg
             touch /var/image-swap; echo "/var/image-swap none swap sw 0 0" >> /etc/fstab; fails "a swap file in fstab"
             sed -i "/^\/var\/image-swap /d" /etc/fstab; rm /var/image-swap
             touch /etc/sysctl.d/90-image.conf; fails "a sysctl file of the image"; rm /etc/sysctl.d/90-image.conf
             sed -i "/^\/dev\/vdb9 /d" /etc/fstab
+            bash /tmp/check
+            # An image without users of its own leaves the record empty, and the check passes.
+            : > /etc/eeploi/image-users
             bash /tmp/check'
 
       # cloud-init after AppArmor (D-29: canonical/cloud-init#7210): the check fails with another
