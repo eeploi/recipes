@@ -1,10 +1,10 @@
-# 6. fail2ban: eeploi's own addresses, never banned by any jail. D-22: eeploi fills in the list, so
+# 6. fail2ban: eeploi's own addresses, never banned by any jail. D-22: eeploi gives the list (TRUSTED_IPS), so
 #    this step stays apart from step 6, which runs on a live server too.
 STEP="6. fail2ban: eeploi's addresses"
 jail=/etc/fail2ban/jail.d/eeploi-trusted.conf
-read -ra trusted <<< '{trusted_ips}'
-# D-23: one address each, IPv4 bare or /32, IPv6 bare or /128, no IPv4 written as IPv6. An empty
-# list is valid.
+read -ra trusted <<< "$TRUSTED_IPS"
+# D-23: one address each, IPv4 bare or /32, IPv6 bare or /128, no IPv4 written as IPv6; at least one.
+[ "${#trusted[@]}" -gt 0 ] || { echo 'no address in the list, nothing changed' >&2; exit 1; }
 python3 -I -c '
 import ipaddress, re, sys
 for n, a in enumerate(sys.argv[1:], 1):
@@ -14,14 +14,14 @@ for n, a in enumerate(sys.argv[1:], 1):
     except ValueError:
         ip = None
     if ip is None or m[2] not in (None, str(ip.max_prefixlen)) or getattr(ip, "ipv4_mapped", None):
-        sys.exit("address %d is not one IPv4 or IPv6 address, nothing changed" % n)' ${trusted[@]+"${trusted[@]}"}
+        sys.exit("address %d is not one IPv4 or IPv6 address, nothing changed" % n)' "${trusted[@]}"
 # The old file stays aside until fail2ban accepts the new one, and comes back if it doesn't. One
 # left aside by a run that was cut off is that old file, so it stays.
 [ -f "$jail.prev" ] || [ ! -f "$jail" ] || cp -a "$jail" "$jail.prev"
 # Under [DEFAULT], so every jail ignores them, recidive too: localhost, as fail2ban's own default,
 # then the list. Written aside and moved in, so a run cut off leaves no half file, and a link is
 # replaced, not followed.
-printf '[DEFAULT]\nignoreip = 127.0.0.1/8 ::1%s\n' "${trusted[*]:+ ${trusted[*]}}" > "$jail.new"
+printf '[DEFAULT]\nignoreip = 127.0.0.1/8 ::1%s\n' " ${trusted[*]}" > "$jail.new"
 chmod 644 "$jail.new"
 mv -f "$jail.new" "$jail"
 if ! fail2ban-client -t; then

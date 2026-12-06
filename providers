@@ -1,5 +1,10 @@
 # The providers a release is built for, one per line: bin/release makes a manifest for each.
-# A name by the helper's rule (recipe-run): a-z, 0-9 and inner -, at most 32.
+# A name by the helper's rule (recipe-run): a-z, 0-9 and inner -, at most 32. After it, "without"
+# and the steps of the release that provider leaves out, if any.
+# generic: a server eeploi didn't create, so nothing of a provider's image to clean (no step 0's
+# clean baseline).
+# D-33: one manifest per provider, generic's without the clean baseline.
 digitalocean
+generic without first-boot/00-image.sh
 hetzner
 vultr

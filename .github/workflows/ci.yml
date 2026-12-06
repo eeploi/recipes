@@ -18,7 +18,7 @@ concurrency:
 # with the helper's release key (key id A2C97024AB6219A8), pinned here, not read next to the release.
 env:
   UBUNTU_IMAGE: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
-  HELPER_TAG: v1.5.0
+  HELPER_TAG: v1.6.0
   HELPER_PUBKEY: RWSoGWKrJHDJoknVaEcX3dz5ew9zWZPqae2Qn2d3M+SGxNBT99NZGiLA
 
 jobs:
@@ -35,13 +35,15 @@ jobs:
       - name: bash -n on every .sh and bin/release
         run: git ls-files '*.sh' bin/release | xargs -n1 bash -n
 
-      # bin/check-layout.sh: every file in ubuntu-*/steps has a path the helper takes (each part
-      # [A-Za-z0-9_][A-Za-z0-9._-]*), exists and is no link; each step sets STEP=, has its check
-      # (but the three in NO_CHECK, first-boot/00-helper-download.sh, first-boot/04-admin-user.sh and
-      # first-boot/11-report.sh),
-      # one marker in markers and a row in the README's step table; an always step holds no other
-      # value than {user}, {port}, {php}, {version} and {name}; DECISIONS.md numbers its entries in
-      # order, and every D-n a comment names is one of them.
+      # bin/check-layout.sh: every file in ubuntu-*/steps and ubuntu-*/bootstrap has a path the
+      # helper takes (each part [A-Za-z0-9_][A-Za-z0-9._-]*), exists and is no link; each step sets
+      # STEP=, has its check (but the three in NO_CHECK, first-boot/00-helper.sh,
+      # first-boot/04-admin-user.sh and first-boot/11-report.sh),
+      # one marker in markers and a row in the README's step table; the user data calls the helper;
+      # an always step, every step of the release and first-boot/start.sh hold no other value than
+      # {user}, {port}, {php}, {version} and {name}; a provider leaves out only steps of the
+      # release; DECISIONS.md numbers its entries in order, and every D-n a comment names is one of
+      # them.
       - name: Layout
         run: bin/check-layout.sh
 
@@ -56,18 +58,21 @@ jobs:
           echo "$m -V -q -p key.pub -m file" > "$RUNNER_TEMP/unhashed.sh"
           [ -n "$(unhashed "$RUNNER_TEMP/unhashed.sh")" ]
 
-      # The step files are fragments, so shellcheck runs on the script they make, as eeploi renders
-      # it. SC1091: /etc/os-release is not there to follow.
+      # The step files are fragments, so shellcheck runs on the scripts they make: the whole first
+      # boot as one script, the user data as eeploi renders it, and each step of the release as
+      # the helper runs it at a first boot. SC1091: /etc/os-release is not there to follow. A step
+      # alone doesn't read every value, hence SC2034 there.
       - name: shellcheck, the script for a new server
         run: |
           bin/render.sh > "$RUNNER_TEMP/first-boot.sh"
           shellcheck -e SC1091 "$RUNNER_TEMP/first-boot.sh"
-
-      # Without first-boot/ nothing reads STEP, hence SC2034.
-      - name: shellcheck, the script printed to run by hand
-        run: |
-          bin/render.sh --no-first-boot > "$RUNNER_TEMP/by-hand.sh"
-          shellcheck -e SC1091,SC2034 "$RUNNER_TEMP/by-hand.sh"
+          bin/render.sh --bootstrap > "$RUNNER_TEMP/user-data.sh"
+          shellcheck -e SC1091 "$RUNNER_TEMP/user-data.sh"
+          mkdir "$RUNNER_TEMP/release"
+          grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps | while read -r step; do
+            bin/render.sh --release-step "$step" > "$RUNNER_TEMP/release/${step//\//_}"
+          done
+          shellcheck -e SC1091,SC2034 "$RUNNER_TEMP"/release/*
 
       # The checks read the values, so they run as one script with them.
       - name: shellcheck, the checks
@@ -86,12 +91,22 @@ jobs:
 
       # A release from a tag made here only: every file in the package matches its manifest, the
       # package holds nothing else, the steps are those of the list, in its order, and so are the
-      # probes, as file lines.
+      # probes, as file lines; the checks of the user data's steps are file lines too. generic's
+      # manifest has every step but the clean baseline, and not its check.
       - name: release, from a local tag
         run: |
           git tag v99.0.0
           bin/build-release.sh 99.0.0 0.1.0 example
+          git tag v99.0.3
+          bin/build-release.sh 99.0.3 0.1.0 generic
+          diff <(awk '$1 == "step" { print $NF }' dist/99.0.3/recipes-99.0.3-generic-ubuntu-26.04.manifest) \
+            <(grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps | grep -vxF first-boot/00-image.sh)
+          if grep -q ' first-boot/00-image' dist/99.0.3/recipes-99.0.3-generic-ubuntu-26.04.manifest; then echo 'generic has the clean baseline'; exit 1; fi
           manifest=dist/99.0.0/recipes-99.0.0-example-ubuntu-26.04.manifest
+          for step in $(grep -hE '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/bootstrap ubuntu-26.04/steps); do
+            check=${step%.sh}.check.sh
+            [ ! -f "$check" ] || grep -q "^file [0-9a-f]\{64\} $check\$" "$manifest" || { echo "no $check in the manifest"; exit 1; }
+          done
           mkdir "$RUNNER_TEMP/package"
           tar -xzf dist/99.0.0/recipes-99.0.0.tar.gz -C "$RUNNER_TEMP/package"
           awk '$1 == "step" || $1 == "file" { print $2 "  " $NF }' "$manifest" > "$RUNNER_TEMP/sums"
@@ -216,10 +231,11 @@ jobs:
           for provider in a "$long"; do [ -f "dist/99.0.2/recipes-99.0.2-$provider-ubuntu-26.04.manifest" ]; done
 
       # In a copy of the tree: an always step with a value the helper does not fill fails the
-      # layout, and does not render to run on its own. A probe not in PROBES.md fails the layout,
-      # as does a probe file in no list of probes. A step that is a link fails the layout, as does
-      # a file in the list with a path the helper refuses, and a link to php-source.sh, which the
-      # layout doesn't read, fails the release.
+      # layout, and does not render to run on its own; so does a first-boot step of the release, and
+      # first-boot/start.sh. A provider that leaves out a step the release doesn't have fails the
+      # layout. A probe not in PROBES.md fails the layout, as does a probe file in no list of probes.
+      # A step that is a link fails the layout, as does a file in the list with a path the helper
+      # refuses, and a link to the fingerprint, which the layout doesn't read, fails the release.
       - name: layout and release, refused
         run: |
           git worktree add -q --detach "$RUNNER_TEMP/refused" HEAD
@@ -229,6 +245,21 @@ jobs:
           echo "$out"
           grep -qxF 'stack/09-logs.sh: is always, and holds a value the helper does not fill' <<< "$out"
           git checkout -q stack/09-logs.sh
+          echo '# {ranges}' >> stack/05-firewall.sh
+          if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed {ranges} in a step of the release'; exit 1; fi
+          echo "$out"
+          grep -qxF 'stack/05-firewall.sh: is in the release, and holds a value the helper does not fill' <<< "$out"
+          git checkout -q stack/05-firewall.sh
+          echo '# {report_url}' >> first-boot/start.sh
+          if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed {report_url} in first-boot/start.sh'; exit 1; fi
+          echo "$out"
+          grep -qxF 'first-boot/start.sh: is in the release, and holds a value the helper does not fill' <<< "$out"
+          git checkout -q first-boot/start.sh
+          echo 'generic without first-boot/00-helper.sh' >> providers
+          if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a provider without a step of the user data'; exit 1; fi
+          echo "$out"
+          grep -qxF 'providers: generic: first-boot/00-helper.sh is no step of the release' <<< "$out"
+          git checkout -q providers
           unknown=D-999 # not written out here, or this file would fail the layout itself
           echo "# $unknown: not decided" >> stack/09-logs.sh
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed an unknown D-999'; exit 1; fi
@@ -267,15 +298,15 @@ jobs:
           rm stack/-x.sh
           rm stack/09-logs.sh
           mv stack/09-logs.txt stack/09-logs.sh
-          mv ubuntu-26.04/php-source.sh ubuntu-26.04/php-source.txt
-          ln -s php-source.txt ubuntu-26.04/php-source.sh
+          mv stack/fingerprint.sh stack/fingerprint.txt
+          ln -s fingerprint.txt stack/fingerprint.sh
           git add -A
           git -c user.name=CI -c user.email=ci@example.invalid commit -qm 'A link'
           bin/check-layout.sh
           git tag v99.0.1
           if out=$(bin/build-release.sh 99.0.1 0.1.0 example 2>&1); then echo "$out"; echo 'release took a link'; exit 1; fi
           echo "$out"
-          grep -qxF 'ubuntu-26.04/php-source.sh in v99.0.1 is no plain file (mode 120000)' <<< "$out"
+          grep -qxF 'stack/fingerprint.sh in v99.0.1 is no plain file (mode 120000)' <<< "$out"
 
       # In a copy of the tree, each a commit and tag of its own: a file in the list of steps with a
       # path the helper refuses, a part starting with - or . or holding a space, fails the release
@@ -449,22 +480,20 @@ jobs:
             bash <(bin/render.sh --check stack/06-fail2ban.sh)
             systemctl is-active fail2ban'
 
-      # eeploi's addresses (D-22, D-23), in a copy of the repo with {trusted_ips} filled in. Twice
+      # eeploi's addresses (D-22, D-23), with each list as TRUSTED_IPS (RENDER_TRUSTED_IPS). Twice
       # with two addresses: both jails ignore them, each jail still ignores what it did before, and
       # the second run changes nothing. A changed list replaces that file only, and the old
-      # address is ignored by no jail; an empty list is valid. A range, a host name, /128 on IPv4,
-      # IPv4 written as IPv6 and a broken jail elsewhere are refused, and the file stays as it was.
-      # The check fails with a range, a line more or a blank line more in the file, another mode,
-      # or an old file left aside. Last, the step and its check pass again, for the checks below.
+      # address is ignored by no jail. An empty list, a range, a host name, /128 on IPv4, IPv4
+      # written as IPv6 and a broken jail elsewhere are refused, and the file stays as it was.
+      # The check fails with a range, no address, a line more or a blank line more in the file,
+      # another mode, or an old file left aside. Last, the step and its check pass again, for the checks below.
       - name: fail2ban, eeploi's addresses
         run: |
           docker exec twice bash -euc '
             . bin/helper-env.sh
             f=/etc/fail2ban/jail.d/eeploi-trusted.conf
-            cp -a /recipes /tmp/trusted
             step() {
-              sed "s|{trusted_ips}|$1|" /recipes/stack/06-fail2ban-trusted.sh > /tmp/trusted/stack/06-fail2ban-trusted.sh
-              (cd /tmp/trusted && bin/render.sh --step stack/06-fail2ban-trusted.sh) > /tmp/trusted-step
+              RENDER_TRUSTED_IPS=$1 bin/render.sh --step stack/06-fail2ban-trusted.sh > /tmp/trusted-step
               as_helper /tmp/trusted-step
             }
             bin/render.sh --check stack/06-fail2ban-trusted.sh > /tmp/trusted-check
@@ -492,11 +521,11 @@ jobs:
             none 203.0.113.10 || { echo "the old address is still ignored"; exit 1; }
             [ ! -e $f.new ]
             check
-            step ""
-            [ "$(cat $f)" = "$(printf "[DEFAULT]\nignoreip = 127.0.0.1/8 ::1")" ]
-            check
             step "203.0.113.10"
             cp -a $f /tmp/trusted.conf
+            if step "" 2> /tmp/out; then echo "step passed with no address"; exit 1; fi
+            grep -qxF "no address in the list, nothing changed" /tmp/out || { cat /tmp/out; exit 1; }
+            cmp $f /tmp/trusted.conf
             for bad in "203.0.113.0/24" "0.0.0.0/0" "2001:db8::/48" "203.0.113.10/128" "eeploi.example" "203.0.113.10,198.51.100.7" "::ffff:203.0.113.10"; do
               if step "$bad" 2> /tmp/out; then echo "step passed with $bad"; exit 1; fi
               grep -qxF "address 1 is not one IPv4 or IPv6 address, nothing changed" /tmp/out || { cat /tmp/out; exit 1; }
@@ -514,6 +543,7 @@ jobs:
               cp -a /tmp/trusted.conf $f
             }
             sed -i "2s|\$| 203.0.113.0/24|" $f; fails "a range" "address 2 is not one IPv4 or IPv6 address"
+            printf "[DEFAULT]\nignoreip = 127.0.0.1/8 ::1\n" > $f; fails "no address" "eeploi-trusted.conf: no address"
             echo "ignoreself = false" >> $f; fails "a line more" "not the file the step writes"
             echo >> $f; fails "a blank line more" "not the file the step writes"
             chmod 666 $f; fails "mode 666" "not root:root 644"
@@ -730,11 +760,18 @@ jobs:
               rm -f /etc/written
             done'
 
-      # php-source.sh in a fresh container, as it writes /etc/apt, with apt-get, date and sleep
-      # stubbed: a sync error is tried again for ten minutes, another error stops at once
+      # The PHP source step in a fresh container, as it writes /etc/apt, with apt-get, date and
+      # sleep stubbed: a sync error is tried again for ten minutes, another error stops at once
       # (bin/test-php-source.sh).
       - name: PHP source, apt-get update tried again
         run: docker run --rm -v "$PWD:/recipes:ro" -w /recipes twice bin/test-php-source.sh
+
+      # The first boot's values in a fresh container: written root's and 0600 by the user data from
+      # one base64 string, read by first-boot/start.sh as given and never as bash; a value with a
+      # quote, a newline and a here-document's end line runs nothing; the file refused, and deleted,
+      # when it or a value is wrong; a failure reported once a server (bin/test-first-boot.sh).
+      - name: first boot, its values
+        run: docker run --rm -v "$PWD:/recipes:ro" -w /recipes twice bin/test-first-boot.sh
 
       # Each probe in a fresh Ubuntu 26.04, with none of the software: no lines and no error, but
       # from apt and the kernel, which every Ubuntu has; /etc as it was (bin/test-probes.sh).
@@ -818,18 +855,24 @@ jobs:
           ls -l "$RUNNER_TEMP/www/v99.0.0"
 
       # A fresh Ubuntu 26.04 with what a cloud image brings that the steps use: systemd, SSH, sudo,
-      # logrotate, cloud-init.
-      # First what eeploi renders itself, which bin/render.sh leaves out: root's password locked
-      # (first-boot/00-lock-root.sh), the deploy user with a key, the helper and its sudo rule.
-      # Then the script printed to run by hand, as eeploi renders it, with the matrix's PHP, and the
-      # first boot's updates (first-boot/07-upgrade.sh, 15 minutes at most), after which no update waits.
+      # logrotate, cloud-init. Before the first boot: a user of the image's own in sudo, which the
+      # clean baseline deletes (first-boot/00-image.sh, D-32); the deploy user with CI's key; and the
+      # helper where the user data's download leaves it, as {helper_download} is eeploi's to render.
+      # The release built above, served over HTTPS on localhost with a certificate the server trusts.
+      # Then the user data as eeploi renders it, with the matrix's PHP, without an admin user
+      # (bin/test-admin-user.sh makes its own) and reporting to a fake eeploi. Its call to the
+      # helper's first-boot downloads that release, checks its signature and every file, runs every
+      # step, then every check, and ends "result ok", with the helper's state of the release. The
+      # first boot ends with one report, the host keys, and no failure; first-boot.conf is gone, the
+      # image's user too, and after the first boot's updates no update waits. Then eeploi's swap check fails with
+      # the swap off and with another swappiness, and the step puts both right.
       - name: server, built
         run: |
           docker build --build-arg UBUNTU_IMAGE -t server - <<'DOCKERFILE'
           ARG UBUNTU_IMAGE
           FROM $UBUNTU_IMAGE
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
-                openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init
+                openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init curl minisign
           CMD ["/sbin/init"]
           DOCKERFILE
           # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
@@ -840,7 +883,7 @@ jobs:
             -v /lib/modules:/lib/modules:ro -w /recipes server
           timeout 120 bash -c 'until docker exec server systemctl is-system-running 2>/dev/null | grep -qE "^(running|degraded)$"; do sleep 2; done'
           docker exec server bash -euc '
-            bash first-boot/00-lock-root.sh
+            useradd -m -s /bin/bash -G sudo,adm imageuser
             useradd -m -s /bin/bash deploy
             passwd -l deploy > /dev/null
             install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
@@ -848,45 +891,8 @@ jobs:
             cp /root/ci-key.pub /home/deploy/.ssh/authorized_keys
             chown deploy:deploy /home/deploy/.ssh/authorized_keys
             chmod 600 /home/deploy/.ssh/authorized_keys
-            install -d -m 755 /etc/eeploi
-            # An image user in sudo, as on a provider image: the clean baseline (first-boot/00-image.sh,
-            # D-32) deletes it and every other user the image made, as at a first boot,
-            # before eeploi-helper is there.
-            useradd -m -s /bin/bash -G sudo,adm imageuser
-            bin/render.sh --step first-boot/00-image.sh > /root/image.sh
-            bash /root/image.sh
-            if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
-            [ -z "$(getent group sudo | cut -d: -f4)" ]
-            echo DEPLOY_USER=deploy > /etc/eeploi/helper.conf
-            install -m 755 /helper/eeploi-helper /usr/local/sbin/eeploi-helper
-            echo "deploy ALL=(root) NOPASSWD: /usr/local/sbin/eeploi-helper" > /etc/sudoers.d/eeploi
-            chmod 440 /etc/sudoers.d/eeploi
-            visudo -cqf /etc/sudoers.d/eeploi
-            # The eeploi swap, as at a first boot, then its check; it fails with the swap off and with
-            # another swappiness, and the step puts both right.
-            bin/render.sh --step first-boot/00-swap.sh > /root/swap.sh
-            bin/render.sh --check first-boot/00-swap.sh > /root/swap-check.sh
-            bash /root/swap.sh
-            bash /root/swap-check.sh
-            swapoff /eeploi-swap
-            if bash /root/swap-check.sh > /dev/null 2>&1; then echo "the swap check passed with the swap off"; exit 1; fi
-            bash /root/swap.sh
-            sysctl -q -w vm.swappiness=60
-            if bash /root/swap-check.sh > /dev/null 2>&1; then echo "the swap check passed with swappiness 60"; exit 1; fi
-            bash /root/swap.sh
-            bash /root/swap-check.sh
-            bin/render.sh --no-first-boot > /root/by-hand.sh
-            bash /root/by-hand.sh
-            # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.
-            DEBIAN_FRONTEND=noninteractive timeout 900 bash -euo pipefail first-boot/07-upgrade.sh || { rc=$?
-              echo "07-upgrade.sh: exit $rc"; ps -ef --forest; systemctl list-jobs --no-pager || true
-              tail -n 60 /var/log/apt/term.log /var/log/dpkg.log || true; exit "$rc"; }
-            if apt-get -s upgrade --with-new-pkgs | grep "^Inst "; then echo "an update still waits"; exit 1; fi'
-
-      # The release served over HTTPS on localhost, with a certificate the server trusts.
-      - name: server, the release on a local HTTPS server
-        run: |
-          docker exec server bash -euc '
+            install -d -m 700 /root/eeploi-helper-download
+            cp /helper/eeploi-helper /root/eeploi-helper-download/eeploi-helper
             openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 1 -subj /CN=localhost \
               -addext subjectAltName=DNS:localhost -keyout /root/tls.key -out /usr/local/share/ca-certificates/ci-releases.crt 2> /dev/null
             update-ca-certificates > /dev/null
@@ -898,10 +904,50 @@ jobs:
           server = http.server.ThreadingHTTPServer((\"127.0.0.1\", 8443), handler)
           server.socket = tls.wrap_socket(server.socket, server_side=True)
           server.serve_forever()"
-            timeout 30 bash -c "until curl -fsS -o /dev/null https://localhost:8443/v99.0.0/recipes-99.0.0.tar.gz; do sleep 1; done"'
+            timeout 30 bash -c "until curl -fsS -o /dev/null https://localhost:8443/v99.0.0/recipes-99.0.0.tar.gz; do sleep 1; done"
+            # The fake eeploi: 200 for each report, each body in /root/reports.
+            systemd-run -q --unit=eeploi python3 -c "
+          import http.server
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  body = self.rfile.read(int(self.headers.get(\"Content-Length\", 0)))
+                  with open(\"/root/reports\", \"ab\") as f:
+                      f.write(body + b\"\\n\")
+                  self.send_response(200)
+                  self.send_header(\"Content-Length\", \"0\")
+                  self.end_headers()
+          http.server.HTTPServer((\"127.0.0.1\", 8099), Handler).serve_forever()"
+            RENDER_ADMIN=none RENDER_REPORT_URL=http://127.0.0.1:8099/report bin/render.sh --bootstrap > /root/user-data.sh
+            timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:8099/; do sleep 1; done"
+            # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.
+            timeout 1380 bash /root/user-data.sh > /root/user-data.log 2>&1 || { rc=$?; cat /root/user-data.log
+              echo "the user data: exit $rc"; ps -ef --forest; systemctl list-jobs --no-pager || true
+              tail -n 60 /var/log/apt/term.log /var/log/dpkg.log || true; cat /root/reports || true; exit "$rc"; }
+            cat /root/user-data.log
+            grep -qx "first-boot 99.0.0 example ubuntu-26.04" /root/user-data.log
+            grep -qx "result ok" /root/user-data.log
+            if grep -E "^step (failed|skipped) |^check failed " /root/user-data.log; then echo "a step or check failed"; exit 1; fi
+            grep -qx "release 99.0.0" /var/lib/eeploi/recipes/state
+            cat /root/reports
+            [ "$(grep -c . /root/reports)" = 1 ]
+            grep -qE "^host_keys=(ssh|ecdsa)-" /root/reports
+            if [ -e /etc/eeploi/first-boot.conf ]; then echo "first-boot.conf is still there"; exit 1; fi
+            if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
+            [ -z "$(getent group sudo | cut -d: -f4)" ]
+            if apt-get -s upgrade --with-new-pkgs | grep "^Inst "; then echo "an update still waits"; exit 1; fi
+            bin/render.sh --step first-boot/00-swap.sh > /root/swap.sh
+            bin/render.sh --check first-boot/00-swap.sh > /root/swap-check.sh
+            bash /root/swap-check.sh
+            swapoff /eeploi-swap
+            if bash /root/swap-check.sh > /dev/null 2>&1; then echo "the swap check passed with the swap off"; exit 1; fi
+            bash /root/swap.sh
+            sysctl -q -w vm.swappiness=60
+            if bash /root/swap-check.sh > /dev/null 2>&1; then echo "the swap check passed with swappiness 60"; exit 1; fi
+            bash /root/swap.sh
+            bash /root/swap-check.sh'
 
-      # recipe-run through sudo as the deploy user, as eeploi runs it: the first run runs every
-      # always step, the second finds each the same, and both end "result ok". Then a check that
+      # recipe-run through sudo as the deploy user, as eeploi runs it: after the first boot it finds
+      # every always step the same, twice, and both end "result ok". Then a check that
       # fails makes the run fail: composer not executable.
       - name: server, recipe-run
         run: |
@@ -909,7 +955,7 @@ jobs:
             run() { runuser -u deploy -- sudo -n /usr/local/sbin/eeploi-helper recipe-run 99.0.0 example 2>&1; }
             ok() { out=$(run) || { echo "$out"; exit 1; }; echo "$out"; [ "$(tail -n 1 <<< "$out")" = "result ok" ]; }
             ok
-            grep -q "^step ran " <<< "$out"
+            if grep "^step " <<< "$out" | grep -v "^step same "; then echo "a step ran again after the first boot"; exit 1; fi
             ok
             if grep "^step " <<< "$out" | grep -v "^step same "; then echo "a step ran again"; exit 1; fi
             chmod -x /usr/local/bin/composer
@@ -1207,7 +1253,7 @@ jobs:
       # and no update notice.
       - name: server, npm
         run: |
-          pin=$(docker exec server grep -o 'npm@[0-9.]*$' /root/by-hand.sh)
+          pin=$(grep -o 'npm@[0-9.]*$' ubuntu-26.04/01-packages.sh)
           docker exec server runuser -u deploy -- env -i HOME=/home/deploy PATH=/usr/local/bin:/usr/bin:/bin PIN="$pin" bash -euc '
             cd
             out=$(npm --version 2>&1)

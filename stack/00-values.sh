@@ -2,8 +2,8 @@
 #    /etc/eeploi/recipes.conf, so a later run of the steps on this server reads them from there, and
 #    the helper takes only its own provider's release. KEY=value, read, never sourced.
 STEP='0. Values'
-# The provider by the helper's rule (recipe-run): a-z, 0-9 and inner -, at most 32.
-PROVIDER={provider}
+# The provider, from the first boot's values, by the helper's rule (recipe-run): a-z, 0-9 and
+# inner -, at most 32.
 LC_ALL=C grep -qxE '[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?' <<< "$PROVIDER" || { echo 'the provider is no name the helper takes, nothing changed' >&2; exit 1; }
 [ ! -L /etc/eeploi ] || { echo '/etc/eeploi is a link, nothing changed' >&2; exit 1; }
 mkdir -p /etc/eeploi

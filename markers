@@ -7,7 +7,7 @@ always     ubuntu-26.04/00-cloud-init.sh
 first-boot first-boot/00-apt-timers.sh
 first-boot first-boot/00-image.sh
 first-boot first-boot/00-swap.sh
-first-boot first-boot/00-helper-download.sh
+first-boot first-boot/00-helper.sh
 window     ubuntu-26.04/01-packages.sh
 first-boot stack/02-deploy-user.sh
 first-boot stack/03-sudo.sh

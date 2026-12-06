@@ -19,4 +19,4 @@ done
 ss -Hltn "sport = :$SSH_PORT" | grep -q '0\.0\.0\.0:' || { echo "SSH port $SSH_PORT does not listen on IPv4: $(ss -Hltn "sport = :$SSH_PORT" | awk '{print $4}' | paste -sd ' ' -)" >&2; exit 1; }
 
 echo "Provisioned {name}. SSH: $DEPLOY_USER@<host> -p $SSH_PORT"
-[ "$SSH_PORT" = 22 ] || echo "Test the new port in a second terminal, then: sudo {helper_path} firewall-close-22"
+[ "$SSH_PORT" = 22 ] || echo "Test the new port in a second terminal, then: sudo /usr/local/sbin/eeploi-helper firewall-close-22"

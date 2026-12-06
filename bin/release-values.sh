@@ -47,12 +47,14 @@ helper_tag() { ci_value "$1" HELPER_TAG 'v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|
 # more base64 characters.
 helper_pubkey() { ci_value "$1" HELPER_PUBKEY '(RW[A-Za-z0-9+/]{54})' 'a minisign public key'; }
 
-# providers_list <file>: its provider names, one per line. "#" lines and empty ones are skipped;
-# at least one, none twice.
+# providers_list <file>: its provider names, one per line: the first word of each line, which may
+# go on with "without" and steps (bin/check-layout.sh checks those). "#" lines and empty ones are
+# skipped; at least one, none twice.
 providers_list() {
   local line names=() dup
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in '' | '#'*) continue ;; esac
+    line=${line%% without *}
     [[ $line =~ $provider_name ]] || { echo "$line is no provider name: a-z, 0-9 and inner -, at most 32"; return 1; }
     names+=("$line")
   done < "$1"
@@ -61,3 +63,7 @@ providers_list() {
   [ -z "$dup" ] || { echo "$dup is there twice"; return 1; }
   printf '%s\n' "${names[@]}"
 }
+
+# provider_without <name> <file>: the steps of the release that provider leaves out, one per line:
+# the words after "without" on its line in providers. None for a provider not in the file.
+provider_without() { awk -v p="$1" '$1 == p && $2 == "without" { for (i = 3; i <= NF; i++) print $i }' "$2"; }

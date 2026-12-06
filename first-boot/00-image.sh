@@ -3,8 +3,9 @@
 #    droplet-agent, its keyring, apt source and pin; ModemManager; swap files; sysctl files no package
 #    owns; no key fingerprints of a deleted default user in cloud-init's boot. Kept: cloud-init, the
 #    network config, the provider's apt mirror and snapd (its purge takes ubuntu-server-minimal). The users deleted
-#    are recorded in /etc/eeploi/image-users. Users go only before eeploi-helper is there and while
-#    there is no record: on a server eeploi set up, any user is eeploi's or the owner's).
+#    are recorded in /etc/eeploi/image-users. Users go only before the helper's first good run of the
+#    recipes (its state) and while there is no record: on a server eeploi set up, any user is
+#    eeploi's or the owner's).
 # D-31: a user an image brings in sudo is deleted here, before step 4 would stop on it.
 STEP='0. Clean baseline'
 image_record=/etc/eeploi/image-users
@@ -14,7 +15,7 @@ if [ -f /etc/eeploi/admin-user ] && [ ! -L /etc/eeploi/admin-user ]; then image_
 # Every user with a regular UID but the deploy user and the owner's admin user, with its group and
 # anything it runs, and its home when that is /home/<name>. The record goes in place once all are
 # gone, so a run cut off deletes the rest the next time.
-if [ ! -f "$image_record" ] && [ ! -e /usr/local/sbin/eeploi-helper ]; then
+if [ ! -f "$image_record" ] && [ ! -e /var/lib/eeploi/recipes/state ]; then
   touch "$image_record.new"
   while IFS=: read -r image_user image_home; do
     pkill -KILL -u "$image_user" || true

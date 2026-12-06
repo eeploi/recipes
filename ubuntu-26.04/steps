@@ -1,15 +1,12 @@
-# The steps for a new server on Ubuntu 26.04, in order. Those in first-boot/ run only when eeploi creates it.
+# The steps of the release for Ubuntu 26.04, in order, after the user data (bootstrap). eeploi-helper
+# runs them all at a first boot, and only the always ones on a live server (markers).
 stack/start.sh
-first-boot/start.sh
-first-boot/00-lock-root.sh
 stack/values.sh
-stack/00-values.sh
+first-boot/start.sh
 stack/00-apt-retries.sh
 ubuntu-26.04/00-cloud-init.sh
-first-boot/00-apt-timers.sh
 first-boot/00-image.sh
 first-boot/00-swap.sh
-first-boot/00-helper-download.sh
 ubuntu-26.04/01-packages.sh
 stack/02-deploy-user.sh
 stack/03-sudo.sh
@@ -24,4 +21,3 @@ stack/08-real-ip.sh
 stack/08-nginx.sh
 stack/09-logs.sh
 stack/10-start.sh
-first-boot/11-report.sh

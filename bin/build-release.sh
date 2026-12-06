@@ -64,7 +64,7 @@ git archive "$ref" | tar -x -C "$tmp/tree"
 # The manifest takes its file names and values from these. bash drops a NUL when it reads a line,
 # here and in the helper, so a NUL in them would change a name or value unseen. Then every path
 # the manifest will hold, before bin/check-layout.sh reads them.
-for file in "$tmp"/tree/ubuntu-*/steps "$tmp"/tree/ubuntu-*/probes "$tmp/tree/markers"; do
+for file in "$tmp"/tree/ubuntu-*/steps "$tmp"/tree/ubuntu-*/bootstrap "$tmp"/tree/ubuntu-*/probes "$tmp/tree/markers" "$tmp/tree/providers"; do
   [ -f "$file" ] || { echo "${file#"$tmp/tree/"} is not in $src" >&2; exit 1; }
   # shellcheck disable=SC2094 # both only read it
   tr -d '\000' < "$file" | cmp -s - "$file" || { echo "${file#"$tmp/tree/"} in $src holds a NUL" >&2; exit 1; }
@@ -73,9 +73,10 @@ done
 entries() { grep -vE '^(#|$)' "$1" || true; }
 path_ok() { [[ "$1" =~ $path_name ]] || { echo "$1 is no path the helper takes: each part $part" >&2; exit 1; }; }
 for list in "$tmp"/tree/ubuntu-*/steps; do
-  path_ok "$(basename "$(dirname "$list")")/php-source.sh"
   [ -f "${list%/steps}/probes" ] || { echo "${list#"$tmp/tree/"}: no probes next to it in $src" >&2; exit 1; }
-  while IFS= read -r file; do path_ok "$file"; done < <(entries "$list"; entries "${list%/steps}/probes")
+  # Read whole first: path_ok exits, and a list still being read would outlive the work folder.
+  listed_paths=$(entries "$list"; entries "${list%/steps}/bootstrap"; entries "${list%/steps}/probes")
+  while IFS= read -r file; do path_ok "$file"; done <<< "$listed_paths"
 done
 "$tmp/tree/bin/check-layout.sh" >/dev/null || { echo "$src fails bin/check-layout.sh" >&2; exit 1; }
 
@@ -102,10 +103,16 @@ versions() {
 
 sha() { sha256sum "$tmp/tree/$1" | cut -d' ' -f1; }
 
+# provider_without, the steps a provider leaves out.
+# shellcheck source=bin/release-values.sh
+. "$tmp/tree/bin/release-values.sh"
+
 paths=()
 for list in "$tmp"/tree/ubuntu-*/steps; do
   os=$(basename "$(dirname "$list")")
-  # The steps in run order, then every other file a run reads.
+  # The steps in run order, then every other file a run reads: start.sh, the values,
+  # first-boot/start.sh, the checks of those steps and of the user data's (bootstrap), the probes
+  # and the fingerprint. Once, for every provider.
   body=$tmp/$os.body
   files=()
   checks=()
@@ -124,24 +131,33 @@ for list in "$tmp"/tree/ubuntu-*/steps; do
       *) files+=("$file") ;;
     esac
   done < "$list" > "$body"
+  # A check of a step only the user data runs, once.
+  while IFS= read -r file; do
+    case "${file##*/}" in [0-9][0-9]-*.sh) ;; *) continue ;; esac
+    check=${file%.sh}.check.sh
+    [ -f "$tmp/tree/$check" ] || continue
+    case " ${checks[*]-} " in *" $check "*) ;; *) checks+=("$check") ;; esac
+  done < <(entries "${list%/steps}/bootstrap")
   # The probes, in the order of their list.
   # A while loop, not mapfile: bin/release runs this in macOS's bash 3.2 too.
   while IFS= read -r file; do probes+=("$file"); done < <(entries "$tmp/tree/$os/probes")
-  for file in "$os/php-source.sh" stack/fingerprint.sh; do
-    [ -f "$tmp/tree/$file" ] || { echo "$file is not in $src" >&2; exit 1; }
-  done
-  for file in "${files[@]}" "${checks[@]}" ${probes[@]+"${probes[@]}"} "$os/php-source.sh" stack/fingerprint.sh; do
+  [ -f "$tmp/tree/stack/fingerprint.sh" ] || { echo "stack/fingerprint.sh is not in $src" >&2; exit 1; }
+  for file in "${files[@]}" ${checks[@]+"${checks[@]}"} ${probes[@]+"${probes[@]}"} stack/fingerprint.sh; do
     echo "file $(sha "$file") $file"
     paths+=("$file")
   done >> "$body"
 
+  # Per provider: without the steps it leaves out (providers), and their checks.
   for provider; do
     {
       echo 'format 1'
       echo "release $version"
       echo "target $provider $os"
       echo "min-helper $min_helper"
-      cat "$body"
+      awk -v skip=" $(provider_without "$provider" "$tmp/tree/providers" | tr '\n' ' ') " '
+        $1 == "step" && index(skip, " " $NF " ") { next }
+        $1 == "file" { s = $NF; sub(/\.check\.sh$/, ".sh", s); if (s != $NF && index(skip, " " s " ")) next }
+        { print }' "$body"
     } > "$build/recipes-$version-$provider-$os.manifest"
   done
 done

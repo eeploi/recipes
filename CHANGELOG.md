@@ -6,6 +6,29 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.13.0
+
+### Changed
+
+- The first boot runs from this release. The user data (`ubuntu-26.04/bootstrap`) holds only: the shell options, the first boot's values, the failure report, the values, root's password lock, `recipes.conf`, apt's retries and timers, eeploi-helper's download and install, one call (`eeploi-helper first-boot VERSION PROVIDER`) and, after it, the report of the host keys. The helper runs every step of `ubuntu-26.04/steps`, each as a script of its own with `first-boot/start.sh` in front of it, then every check. Its size no longer grows with the steps (D-33).
+- Needs eeploi-helper 1.6.0 (`min-helper 1.6.0`), which has `first-boot`.
+- The first boot's values are in `/etc/eeploi/first-boot.conf`, root's, 0600. The user data holds no value as shell code: eeploi gives the whole file as one base64 string (`{values}`), and only the helper's download besides. `first-boot/start.sh` reads it line by line with one rule a key: `REPORT_URL`, `RECIPES_VERSION`, `PROVIDER`, `DEPLOY_USER`, `SSH_PORT`, `PHP`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`. Every key is required, each once, with no other line and no CR or NUL; each range is lowercase with its prefix length. A file that breaks a rule stops the first boot, sends no report and is deleted, as at any failure and after the call. Root's password lock runs first, right after the shell options. Steps 1, 2, 4 (admin user), 5, 6 (eeploi's addresses) and 8 (real IPs) read the values in place of `{database}`, `{deploy_user}`, `{admin_*}`, `{ranges}`, `{trusted_ips}` and `{real_ip}`. `stack/start.sh` holds no value any more.
+- A failure is reported once a server: by the step that fails, or by the user data for what fails outside a step (a failed check: its line). The 30-minute report window counts from the values file's time.
+- Step 2 makes the deploy user, its `~/.eeploi` (0700) and eeploi's key line itself: `from=` eeploi's addresses, `restrict`, written as the user. It locks the user's password also when the user was there already. Its check needs that key line, `~/.eeploi`, and `~/.ssh` (0700) and `authorized_keys` (0600) as the user's.
+- Step 6 (eeploi's addresses) refuses an empty list, and its check needs at least one address (D-23, changed).
+- Step 3 writes only the deploy user's sudo rule (checked with visudo). Its check needs the file root's, 0440, holding that one rule, and the new-server marker root's, 0644. The helper, `helper.conf` and `/etc/eeploi/new-server` come from the user data (`first-boot/00-helper.sh`, was `00-helper-download.sh`).
+- The PHP source is part of step 1, in the same place (was `php-source.sh`, rendered into step 1 by `{php_source}`). It runs for any PHP but Ubuntu's own 8.5. Its codename is fixed (`resolute`).
+- Step 1 pins npm 11.21.3 itself (was `{npm}`). Step 10 names the helper's path itself (was `{helper_path}`).
+- The clean baseline deletes the image's users only before the helper's first good run (`/var/lib/eeploi/recipes/state`). Before, it did so only while the helper wasn't installed, and the user data now installs the helper first.
+
+### Added
+
+- A release for `generic`: every step but the clean baseline (`first-boot/00-image.sh`). It is for a server eeploi didn't create. `providers` lists the steps a provider leaves out after `without`.
+
+### Removed
+
+- The script run by hand (`bin/render.sh --no-first-boot`).
+
 ## 0.12.0
 
 ### Added

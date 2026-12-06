@@ -19,17 +19,14 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "admin user: $1" >&2; exit 1; }
 
-# The step as the helper's values leave it: only the three admin values are left over. render puts
-# them in as given, as eeploi renders them: data, not bash.
-if template=$(bin/render.sh --step first-boot/04-admin-user.sh 2> "$tmp/left"); then fail "nothing left to fill"; fi
-[ "$(sed 's/.*: //' "$tmp/left" | paste -sd' ')" = '{admin_user} is not replaced {admin_key} is not replaced {admin_hash} is not replaced' ] \
-  || { cat "$tmp/left"; fail "the step does not render"; }
+# The step as bin/render.sh --step renders it, with the admin user's three values as the first boot
+# leaves them: data, put in with printf %q, never as bash.
+template=$(bin/render.sh --step first-boot/04-admin-user.sh) || fail "the step does not render"
+grep -qxF "ADMIN_USER='' ADMIN_KEY='' ADMIN_HASH=''" <<< "$template" || fail "no admin values in the render"
 render() {
-  local s=$template
-  s=${s//'{admin_user}'/"$1"}
-  s=${s//'{admin_key}'/"$2"}
-  s=${s//'{admin_hash}'/"$3"}
-  printf '%s\n' "$s" > "$tmp/step"
+  local values
+  values=$(printf 'ADMIN_USER=%q ADMIN_KEY=%q ADMIN_HASH=%q' "$1" "$2" "$3")
+  printf '%s\n' "${template/"ADMIN_USER='' ADMIN_KEY='' ADMIN_HASH=''"/"$values"}" > "$tmp/step"
 }
 login() { ssh -i "$1" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   -p 10022 "$2@127.0.0.1" "${@:3}"; }
