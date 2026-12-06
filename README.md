@@ -36,7 +36,7 @@ Each step sets `STEP` to its number and name, so a failure reports the step it f
 
 | Step | File | Does |
 |---|---|---|
-| 0 | `first-boot/00-lock-root.sh` | User data. Locks root's password and records that it did (`/etc/eeploi/root-locked`) |
+| 0 | `first-boot/00-lock-root.sh` | User data, first. Locks root's password and records that it did (`/etc/eeploi/root-locked`) |
 | 0 | `stack/00-values.sh` | User data. Writes the values to `/etc/eeploi/recipes.conf` (Values): `DEPLOY_USER`, `SSH_PORT`, `PHP` and `PROVIDER` (`{provider}`, by the helper's name rule, checked before anything is written) |
 | 0 | `stack/00-apt-retries.sh` | User data, and again in the release. apt tries a dropped connection five more times; an install or upgrade waits up to five minutes for dpkg's lock |
 | 0 | `ubuntu-26.04/00-cloud-init.sh` | cloud-init-local starts after AppArmor (`/etc/systemd/system/cloud-init-local.service.d/10-after-apparmor.conf`), so it doesn't race the rename of the network card at boot; a workaround for canonical/cloud-init#7210 (D-29) |
@@ -135,10 +135,10 @@ eeploi fills in the user data's values before it goes to the server:
 - `{report_url}`, `{deploy_key}`, `{trusted_ips}`, `{ranges}`, `{database}`, `{admin_user}`, `{admin_key}` and `{admin_hash}` are data in a quoted here-document (`first-boot/values.sh`), never bash. None may hold a newline. All three admin values empty means no admin user.
 - `{helper_download}`, alone on its line, stands for the lines that download eeploi-helper and check it, which eeploi renders itself.
 
-The user data writes those eight to `/etc/eeploi/first-boot.conf` as `KEY=value` lines (`REPORT_URL`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`). The file is root's, 0600, and goes once the release has run, or at the first failure. `first-boot/start.sh` reads it, never sources it, and stops on:
+The user data writes those eight to `/etc/eeploi/first-boot.conf` as `KEY=value` lines (`REPORT_URL`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`). The file is root's, 0600, and goes once the release has run, or at the first failure. A failure before the report URL is read sends no report. `first-boot/start.sh` reads it, never sources it, and stops on:
 
 - a file someone else may read;
-- a key twice, or a key it doesn't know;
+- a key twice, a key it doesn't know, or one of the eight missing;
 - a report URL that isn't one;
 - a deploy key that isn't a bare public key;
 - addresses or ranges holding anything but addresses, or none;

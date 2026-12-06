@@ -300,7 +300,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - **`generic`:** a release for a server eeploi didn't create, the same without step 0's clean baseline.
   - **Gone:** the script run by hand.
 - **Why:** the user data had nearly reached a provider's 32 KiB limit, and grew with each step. Now its size doesn't depend on the number of steps. Every line that runs as root comes from a signed release, as updates already do. A first boot and an update run the same files in the same way.
-- **Before the call:** the root lock, apt's retries and timers, `recipes.conf` and the helper stay in the user data.
+- **Before the call:** the root lock (first of all), apt's retries and timers, `recipes.conf` and the helper stay in the user data.
   - The root lock: a provider may set a root password at create, and the helper's download comes first.
   - apt's retries and timers: the user data runs apt itself.
   - `recipes.conf` and the helper: the call needs them.

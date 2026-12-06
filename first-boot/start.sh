@@ -4,9 +4,12 @@
 # cloud-init runs this without HOME, and Composer's installer refuses to run without it.
 export HOME=/root COMPOSER_HOME=/root/.config/composer
 
-# The first boot's values (first-boot/values.sh), read, never sourced: each key once, no other.
+# The first boot's values (first-boot/values.sh), read, never sourced: all eight, each once, in
+# their order, no other line.
 # REPORT_URL first, so a value that fails its check below is reported.
 FIRST_BOOT_CONF=/etc/eeploi/first-boot.conf
+# Until the report is there, a failure only takes the values file: without the URL nothing reports.
+trap '[ $? -eq 0 ] || rm -f "$FIRST_BOOT_CONF"' EXIT
 if [ ! -f "$FIRST_BOOT_CONF" ] || [ -L "$FIRST_BOOT_CONF" ] || [ "$(stat -c %U:%a "$FIRST_BOOT_CONF")" != root:600 ]; then
   echo "$FIRST_BOOT_CONF is no file of root's alone: no first boot here" >&2
   exit 1
@@ -21,6 +24,8 @@ while IFS= read -r FIRST_BOOT_LINE || [ -n "$FIRST_BOOT_LINE" ]; do
   FIRST_BOOT_SEEN+="$FIRST_BOOT_KEY "
   printf -v "$FIRST_BOOT_KEY" '%s' "${FIRST_BOOT_LINE#*=}"
 done < "$FIRST_BOOT_CONF"
+[ "$FIRST_BOOT_SEEN" = ' REPORT_URL DEPLOY_KEY TRUSTED_IPS RANGES DATABASE ADMIN_USER ADMIN_KEY ADMIN_HASH ' ] \
+  || { echo "$FIRST_BOOT_CONF does not hold the eight values, in order" >&2; exit 1; }
 [[ $REPORT_URL =~ ^https?://[^[:space:]]+$ ]] || { echo "REPORT_URL in $FIRST_BOOT_CONF is no URL" >&2; exit 1; }
 
 # A step that fails tells eeploi which one, once, so eeploi doesn't wait for a report that never

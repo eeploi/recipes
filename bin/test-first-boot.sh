@@ -4,7 +4,7 @@
 # - The user data writes /etc/eeploi/first-boot.conf, root's, 0600, and start.sh reads every value
 #   as it was given, a key with shell in it as text.
 # - start.sh stops on a file another may read, a link, a key twice, a key it doesn't know, a line
-#   that is no value, a report URL that is none, and on a deploy key, addresses, ranges or database
+#   that is no value (and deletes the file), a value missing, a report URL that is none, and on a deploy key, addresses, ranges or database
 #   it doesn't take.
 # - A failure is reported once a server: the first process that fails reports, the next doesn't. A
 #   failure deletes the values file.
@@ -20,9 +20,9 @@ conf=/etc/eeploi/first-boot.conf
 reported=/run/eeploi-first-boot-reported
 
 RENDER_REPORT_URL=http://127.0.0.1:9/report bin/render.sh --bootstrap > "$tmp/bootstrap"
-values=$(sed -n '/^\[ ! -L \/etc\/eeploi \]/,/^EEPLOI_VALUES$/{p;/^EEPLOI_VALUES$/q;}' "$tmp/bootstrap")
+values=$(echo 'mkdir -p /etc/eeploi'; sed -n '/^rm -f \/etc\/eeploi\/first-boot.conf$/,/^EEPLOI_VALUES$/{p;/^EEPLOI_VALUES$/q;}' "$tmp/bootstrap")
 start=$(cat first-boot/start.sh)
-[ -n "$values" ] || fail "first-boot/values.sh is not in the user data"
+grep -q '^EEPLOI_VALUES$' <<< "$values" || fail "first-boot/values.sh is not in the user data"
 
 # reads: start.sh, then the values it read, one a line.
 reads() {
@@ -60,6 +60,8 @@ fresh; mv "$conf" "$conf.real"; ln -s "$conf.real" "$conf"; stops "a link"; rm -
 fresh; echo 'DATABASE=postgresql' >> "$conf"; stops "a key twice"
 fresh; echo 'HELPER=1' >> "$conf"; stops "a key it doesn't know"
 fresh; echo '# a comment' >> "$conf"; stops "a line that is no value"
+[ ! -e "$conf" ] || fail "the values file is still there after a failure before the report"
+fresh; sed -i '/^DATABASE=/d' "$conf"; stops "a value missing"
 fresh; sed -i 's|^REPORT_URL=.*|REPORT_URL=file:///etc/shadow|' "$conf"; stops "a report URL that is none"
 fresh; sed -i 's|^DEPLOY_KEY=.*|DEPLOY_KEY=command="sh" ssh-ed25519 AAAA|' "$conf"; stops "a deploy key with options"
 fresh; sed -i 's|^TRUSTED_IPS=.*|TRUSTED_IPS=203.0.113.10 *|' "$conf"; stops "an address with a glob"
