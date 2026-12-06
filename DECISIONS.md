@@ -294,7 +294,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** the user data (`ubuntu-26.04/bootstrap`) holds only what must run before eeploi-helper can run the release, plus the report after it. In order: the shell options; the first boot's values, written to `/etc/eeploi/first-boot.conf` (root's, 0600); `first-boot/start.sh`, which reads them and reports a failure; the values; root's password lock; `recipes.conf`; apt's retries and timers; the helper's download, signature check and install; one call, `eeploi-helper first-boot VERSION PROVIDER`; and the report of the host keys.
   - **What the helper does:** it downloads the release, checks its signature and every file against the signed manifest, and runs every step of `ubuntu-26.04/steps` in order. Each step runs as a script of its own, with `first-boot/start.sh` in front of it.
   - **Values:** steps read the first boot's values (`REPORT_URL`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`) from that file. They hold no `{name}` but the helper's five.
-  - **After the call:** the user data deletes the file whatever the outcome.
+  - **After the call:** the user data deletes the file whatever the outcome; a failure before deletes it too.
   - **Failure reports:** a step that fails reports itself. The user data reports what fails outside a step. A marker in `/run` keeps it to one report a server.
   - **Fixed in the files:** the npm pin and the PHP source's codename; the PHP source is part of step 1 for any PHP but Ubuntu's own.
   - **`generic`:** a release for a server eeploi didn't create, the same without step 0's clean baseline.

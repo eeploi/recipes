@@ -96,10 +96,12 @@ jobs:
       - name: release, from a local tag
         run: |
           git tag v99.0.0
-          bin/build-release.sh 99.0.0 0.1.0 example generic
-          diff <(awk '$1 == "step" { print $NF }' dist/99.0.0/recipes-99.0.0-generic-ubuntu-26.04.manifest) \
+          bin/build-release.sh 99.0.0 0.1.0 example
+          git tag v99.0.3
+          bin/build-release.sh 99.0.3 0.1.0 generic
+          diff <(awk '$1 == "step" { print $NF }' dist/99.0.3/recipes-99.0.3-generic-ubuntu-26.04.manifest) \
             <(grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps | grep -vxF first-boot/00-image.sh)
-          if grep -q ' first-boot/00-image' dist/99.0.0/recipes-99.0.0-generic-ubuntu-26.04.manifest; then echo 'generic has the clean baseline'; exit 1; fi
+          if grep -q ' first-boot/00-image' dist/99.0.3/recipes-99.0.3-generic-ubuntu-26.04.manifest; then echo 'generic has the clean baseline'; exit 1; fi
           manifest=dist/99.0.0/recipes-99.0.0-example-ubuntu-26.04.manifest
           for step in $(grep -hE '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/bootstrap ubuntu-26.04/steps); do
             check=${step%.sh}.check.sh

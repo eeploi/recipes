@@ -31,9 +31,14 @@ while read -r step; do
   fi
 done < <(grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps)
 
+# The checks of the user data's steps and of the steps the provider runs, as its manifest has them.
 checks=0
-bin/render.sh --checks > "$tmp/checks.sh"
-as_helper "$tmp/checks.sh" || checks=1
+while read -r step; do
+  case "$skip" in *" $step "*) continue ;; esac
+  [ -f "${step%.sh}.check.sh" ] || continue
+  bin/render.sh --check "$step" > "$tmp/check.sh"
+  if as_helper "$tmp/check.sh"; then echo "check ok ${step%.sh}.check.sh"; else echo "check failed ${step%.sh}.check.sh"; checks=1; fi
+done < <(grep -hE '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/bootstrap ubuntu-26.04/steps)
 if [ "$failed" -eq 0 ] && [ "$checks" -eq 0 ]; then echo 'result ok'; exit 0; fi
 echo 'result failed'
 exit 1

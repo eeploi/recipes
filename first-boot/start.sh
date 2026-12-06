@@ -71,10 +71,16 @@ report_failure() {
   fi
   report --data-urlencode "failed=$STEP" --data-urlencode "error=$line" || true
 }
-trap '[ $? -eq 0 ] || report_failure; rm -f "$OUTPUT"' EXIT
+# A failure also takes the values file: it holds the admin user's hash, and nothing runs after it.
+trap '[ $? -eq 0 ] || { report_failure; rm -f "$FIRST_BOOT_CONF"; }; rm -f "$OUTPUT"' EXIT
 
 # The other values, checked once the report is there. The admin user's three, its step checks.
 [[ $DEPLOY_KEY =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256)\ [A-Za-z0-9+/=]+(\ [^\'\"\\]*)?$ ]] || { echo "DEPLOY_KEY in $FIRST_BOOT_CONF is no public key" >&2; exit 1; }
-[[ $TRUSTED_IPS =~ ^[0-9A-Fa-f.:/\ ]*$ ]] || { echo "TRUSTED_IPS in $FIRST_BOOT_CONF holds more than addresses" >&2; exit 1; }
-[[ $RANGES =~ ^[0-9A-Fa-f.:/\ ]*[0-9A-Fa-f][0-9A-Fa-f.:/\ ]*$ ]] || { echo "RANGES in $FIRST_BOOT_CONF holds no ranges, or more than ranges" >&2; exit 1; }
+[[ $TRUSTED_IPS =~ ^[0-9A-Fa-f.:/\ ]*[0-9A-Fa-f][0-9A-Fa-f.:/\ ]*$ ]] || { echo "TRUSTED_IPS in $FIRST_BOOT_CONF holds no addresses, or more than addresses" >&2; exit 1; }
+# Each range as step 8's check reads it: lowercase, with its prefix length.
+read -ra FIRST_BOOT_RANGES <<< "$RANGES"
+[ "${#FIRST_BOOT_RANGES[@]}" -gt 0 ] || { echo "RANGES in $FIRST_BOOT_CONF holds no ranges" >&2; exit 1; }
+for FIRST_BOOT_RANGE in "${FIRST_BOOT_RANGES[@]}"; do
+  [[ $FIRST_BOOT_RANGE =~ ^[0-9a-f.:]+/[0-9]+$ ]] || { echo "RANGES in $FIRST_BOOT_CONF holds more than ranges" >&2; exit 1; }
+done
 case "$DATABASE" in '' | mariadb-server | mysql-server | postgresql) ;; *) echo "DATABASE in $FIRST_BOOT_CONF is no database eeploi installs" >&2; exit 1 ;; esac

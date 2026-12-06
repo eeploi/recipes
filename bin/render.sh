@@ -18,7 +18,7 @@
 # step 1 add no other source), provider example, release 99.0.0, an example admin user (owner) with
 # a throwaway key and the SHA-512 hash of "password", documentation addresses for eeploi's own and
 # Cloudflare's. RENDER_REPORT_URL sets the report URL and RENDER_TRUSTED_IPS eeploi's addresses
-# (empty is none), both for CI's fake eeploi.
+# (step 6's own tests try others), both for CI.
 # Usage: bin/render.sh [--bootstrap | --release-step FILE | --step FILE | --checks | --check FILE]
 # D-33: the user data, then the release.
 set -euo pipefail

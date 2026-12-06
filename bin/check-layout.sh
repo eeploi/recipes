@@ -79,7 +79,7 @@ while read -r provider word rest || [ -n "$provider" ]; do
   [ -z "$word" ] || [ "$word" = without ] || { bad providers "$provider: a name, then without and steps, or nothing"; continue; }
   [ -z "$word" ] || [ -n "$rest" ] || bad providers "$provider: without, and no step"
   for file in $rest; do
-    grep -qxF "$file" ubuntu-*/steps || bad providers "$provider: $file is no step of the release"
+    if ! [[ $file =~ /[0-9][0-9]-[^/]*\.sh$ ]] || ! grep -qxF "$file" ubuntu-*/steps; then bad providers "$provider: $file is no step of the release"; fi
   done
 done < providers
 

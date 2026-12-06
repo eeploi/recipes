@@ -135,14 +135,14 @@ eeploi fills in the user data's values before it goes to the server:
 - `{report_url}`, `{deploy_key}`, `{trusted_ips}`, `{ranges}`, `{database}`, `{admin_user}`, `{admin_key}` and `{admin_hash}` are data in a quoted here-document (`first-boot/values.sh`), never bash. None may hold a newline. All three admin values empty means no admin user.
 - `{helper_download}`, alone on its line, stands for the lines that download eeploi-helper and check it, which eeploi renders itself.
 
-The user data writes those eight to `/etc/eeploi/first-boot.conf` as `KEY=value` lines (`REPORT_URL`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`). The file is root's, 0600, and goes once the release has run. `first-boot/start.sh` reads it, never sources it, and stops on:
+The user data writes those eight to `/etc/eeploi/first-boot.conf` as `KEY=value` lines (`REPORT_URL`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`). The file is root's, 0600, and goes once the release has run, or at the first failure. `first-boot/start.sh` reads it, never sources it, and stops on:
 
 - a file someone else may read;
 - a key twice, or a key it doesn't know;
 - a report URL that isn't one;
 - a deploy key that isn't a bare public key;
-- addresses or ranges holding anything but addresses;
-- no ranges;
+- addresses or ranges holding anything but addresses, or none;
+- a range not lowercase with its prefix length;
 - a database eeploi doesn't install (`mariadb-server`, `mysql-server`, `postgresql` or none).
 
 In the release, the helper fills in only `{user}`, `{port}`, `{php}`, `{version}` and `{name}`.

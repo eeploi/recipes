@@ -7,4 +7,4 @@ RECIPES_RC=0
 /usr/local/sbin/eeploi-helper first-boot {recipes_version} {provider} || RECIPES_RC=$?
 rm -f "$FIRST_BOOT_CONF"
 # A failed check: its line last, so it is the one reported, not the helper's result line.
-[ "$RECIPES_RC" -eq 0 ] || { grep -m 1 -E '^(step|check) failed ' "$OUTPUT" >&2 || true; exit "$RECIPES_RC"; }
+[ "$RECIPES_RC" -eq 0 ] || { sleep 1; grep -m 1 -E '^(step|check) failed ' "$OUTPUT" >&2 || true; exit "$RECIPES_RC"; }

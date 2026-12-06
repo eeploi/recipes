@@ -64,7 +64,7 @@ git archive "$ref" | tar -x -C "$tmp/tree"
 # The manifest takes its file names and values from these. bash drops a NUL when it reads a line,
 # here and in the helper, so a NUL in them would change a name or value unseen. Then every path
 # the manifest will hold, before bin/check-layout.sh reads them.
-for file in "$tmp"/tree/ubuntu-*/steps "$tmp"/tree/ubuntu-*/probes "$tmp/tree/markers"; do
+for file in "$tmp"/tree/ubuntu-*/steps "$tmp"/tree/ubuntu-*/bootstrap "$tmp"/tree/ubuntu-*/probes "$tmp/tree/markers" "$tmp/tree/providers"; do
   [ -f "$file" ] || { echo "${file#"$tmp/tree/"} is not in $src" >&2; exit 1; }
   # shellcheck disable=SC2094 # both only read it
   tr -d '\000' < "$file" | cmp -s - "$file" || { echo "${file#"$tmp/tree/"} in $src holds a NUL" >&2; exit 1; }
@@ -103,7 +103,7 @@ sha() { sha256sum "$tmp/tree/$1" | cut -d' ' -f1; }
 
 # provider_without, the steps a provider leaves out.
 # shellcheck source=bin/release-values.sh
-. bin/release-values.sh
+. "$tmp/tree/bin/release-values.sh"
 
 paths=()
 for list in "$tmp"/tree/ubuntu-*/steps; do

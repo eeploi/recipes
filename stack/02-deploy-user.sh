@@ -1,10 +1,8 @@
 # 2. Deploy user, SSH key only; PHP-FPM's stock pool closed, no PHP version in a header
 STEP='2. Deploy user'
-# The user, only when it does not exist yet: no password (locked), it logs in with a key only.
-if ! id "$DEPLOY_USER" > /dev/null 2>&1; then
-  useradd -m -s /bin/bash "$DEPLOY_USER"
-  passwd -l "$DEPLOY_USER" > /dev/null
-fi
+# The user, only when it does not exist yet; its password locked either way: it logs in with a key only.
+id "$DEPLOY_USER" > /dev/null 2>&1 || useradd -m -s /bin/bash "$DEPLOY_USER"
+passwd -l "$DEPLOY_USER" > /dev/null
 # eeploi's key (DEPLOY_KEY), only from eeploi's own addresses (TRUSTED_IPS), no forwarding: an older
 # line for the same key is replaced. ~/.eeploi is eeploi's own folder (deploys), the user's alone. Written as the user itself: root never writes inside a home the
 # user controls.

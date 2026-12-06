@@ -6,7 +6,8 @@
 # - start.sh stops on a file another may read, a link, a key twice, a key it doesn't know, a line
 #   that is no value, a report URL that is none, and on a deploy key, addresses, ranges or database
 #   it doesn't take.
-# - A failure is reported once a server: the first process that fails reports, the next doesn't.
+# - A failure is reported once a server: the first process that fails reports, the next doesn't. A
+#   failure deletes the values file.
 # The report goes to a port nothing listens on, with the file's time an hour back, so each report
 # tries once.
 set -euo pipefail
@@ -72,6 +73,8 @@ rm -f "$reported"
 out=$(reads) && fail "start.sh took another database"
 grep -q '^Report: try 1, ' <<< "$out" || { echo "$out"; fail "the first failure did not report"; }
 [ -e "$reported" ] || fail "no marker after the report"
+[ ! -e "$conf" ] || fail "the values file is still there after a failure"
+fresh; sed -i 's|^DATABASE=.*|DATABASE=sqlite3|' "$conf"; touch -d '-1 hour' "$conf"
 out=$(reads) && fail "start.sh took another database"
 if grep -q '^Report: ' <<< "$out"; then echo "$out"; fail "a second failure reported again"; fi
 rm -f "$reported" "$conf"
