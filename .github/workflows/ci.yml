@@ -614,7 +614,7 @@ jobs:
             sed -i "s/^PROVIDER=.*/PROVIDER=Hetzner/" /etc/eeploi/recipes.conf; fails "a provider the helper refuses"
             sed -i "/^PROVIDER=/d" /etc/eeploi/recipes.conf; fails "no provider"
             cp -a /etc/eeploi/recipes.conf /tmp/conf
-            if sed "s/^PROVIDER=hetzner\$/PROVIDER=-bad/" /tmp/step | bash > /dev/null 2>&1; then echo "step 0 took a bad provider"; exit 1; fi
+            if sed "s/^PROVIDER=example\$/PROVIDER=-bad/" /tmp/step | bash > /dev/null 2>&1; then echo "step 0 took a bad provider"; exit 1; fi
             cmp /etc/eeploi/recipes.conf /tmp/conf
             chmod 775 /etc/eeploi; fails "a directory others may change"
             chmod 600 /etc/eeploi/recipes.conf; fails "another mode"
@@ -631,8 +631,8 @@ jobs:
           docker exec twice bash -euc '
             gone() { if [ -e "$1" ]; then echo "$1 is there"; exit 1; fi; }
             useradd -m -s /bin/bash -G sudo imageuser
+            mkdir -p /etc/sudoers.d /etc/sysctl.d /etc/apt/sources.list.d
             echo "imageuser ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-cloud-init-users
-            mkdir -p /etc/sysctl.d /etc/apt/sources.list.d
             echo "vm.swappiness = 1" > /etc/sysctl.d/90-image.conf
             echo "deb https://repos-droplet.digitalocean.com/apt/droplet-agent main main" > /etc/apt/sources.list.d/droplet-agent.list
             touch /var/image-swap

@@ -6,7 +6,8 @@
 # gets one Cloudflare range line, with a documentation range. {trusted_ips} gets two documentation
 # addresses, IPv4 and IPv6.
 # {admin_user}, {admin_key} and {admin_hash} get an example admin user (owner), its throwaway public
-# key and the SHA-512 hash of "password". {provider} gets hetzner.
+# key and the SHA-512 hash of "password". {provider} gets example, the provider CI builds its
+# release for.
 # RENDER_PHP sets the PHP version, 8.4 by default; Ubuntu 26.04's own, 8.5, leaves out
 # php-source.sh, as eeploi does.
 # Usage: bin/render.sh [--no-first-boot | --checks | --step FILE | --check FILE]
@@ -51,7 +52,7 @@ render() {
       -e 's/\{report_url\}/https:\/\/eeploi.example\/report/g' \
       -e 's/\{ranges\}/192.0.2.0\/24 198.51.100.0\/24/g; s/\{database\}/mariadb-server/g; s/\{npm\}/11.21.3/g' \
       -e 's/\{helper_path\}/\/usr\/local\/sbin\/eeploi-helper/g; s/\{codename\}/resolute/g' \
-      -e 's/\{trusted_ips\}/203.0.113.10 2001:db8::10\/128/g; s/\{provider\}/hetzner/g')
+      -e 's/\{trusted_ips\}/203.0.113.10 2001:db8::10\/128/g; s/\{provider\}/example/g')
     # Data, put in as it is: no sed, so no character in a key or hash means anything.
     out=${out//'{admin_user}'/"$admin_user"}
     out=${out//'{admin_key}'/"$admin_key"}
