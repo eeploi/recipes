@@ -38,7 +38,7 @@ done
 # Swap files in fstab: off, out of fstab, deleted. A swap partition stays, and eeploi's own
 # (/eeploi-swap, the next step). Takes effect at once.
 while IFS= read -r image_swap; do
-  [ -f "$image_swap" ] && [ "$image_swap" != /eeploi-swap ] || continue
+  if [ ! -f "$image_swap" ] || [ "$image_swap" = /eeploi-swap ]; then continue; fi
   if awk -v f="$image_swap" '$1 == f { found = 1 } END { exit !found }' /proc/swaps; then swapoff "$image_swap"; fi
   image_fstab=$(mktemp /etc/.fstab.XXXXXX)
   awk -v f="$image_swap" '!($1 == f && $3 == "swap")' /etc/fstab > "$image_fstab"

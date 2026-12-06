@@ -848,7 +848,7 @@ jobs:
             echo "deploy ALL=(root) NOPASSWD: /usr/local/sbin/eeploi-helper" > /etc/sudoers.d/eeploi
             chmod 440 /etc/sudoers.d/eeploi
             visudo -cqf /etc/sudoers.d/eeploi
-            # eeploi's swap, as at a first boot, then its check; it fails with the swap off and with
+            # The eeploi swap, as at a first boot, then its check; it fails with the swap off and with
             # another swappiness, and the step puts both right.
             bin/render.sh --step first-boot/00-swap.sh > /root/swap.sh
             bin/render.sh --check first-boot/00-swap.sh > /root/swap-check.sh
