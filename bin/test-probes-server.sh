@@ -75,7 +75,7 @@ systemctl restart redis-server
 fail2ban-client set sshd banip 203.0.113.7 > /dev/null
 
 composer=$(COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-plugins --no-interaction 2> /dev/null | awk '{ print $3; exit }')
-npm=$(grep -o 'npm@[0-9.]*$' /root/by-hand.sh)
+npm=$(grep -o 'npm@[0-9.]*$' ubuntu-26.04/01-packages.sh)
 # eeploi's addresses (bin/render.sh), in the ignore list of every jail, never show either.
 secrets=(--secret PLANTED --secret 203.0.113.7 --secret 203.0.113.10 --secret 2001:db8::10)
 args=("${secrets[@]}")

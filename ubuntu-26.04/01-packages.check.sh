@@ -9,7 +9,7 @@ done
 # The pinned npm's builtin config has no globalignorefile, and turns the update notice off, once.
 [ "$(grep -E '^[[:space:]]*(globalignorefile|update-notifier)[[:space:]]*=' /usr/local/lib/node_modules/npm/npmrc)" = 'update-notifier=false' ]
 # Another PHP than Ubuntu's own (8.5) comes from packages.sury.org: apt checks it with the key
-# php-source.sh pins (15058500A0235D97F5D10063B188E2B695BD4743), byte for byte, and the source is
+# 01-php-source.sh pins (15058500A0235D97F5D10063B188E2B695BD4743), byte for byte, and the source is
 # that one. The Launchpad PPA's source and key are gone.
 if compgen -G '/etc/apt/sources.list.d/ondrej-ubuntu-php-*' >/dev/null || compgen -G '/etc/apt/trusted.gpg.d/ondrej-ubuntu-php*' >/dev/null \
   || [ -e /etc/apt/keyrings/ondrej.asc ]; then

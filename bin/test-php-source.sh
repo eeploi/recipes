@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Runs php-source.sh with apt-get, date and sleep stubbed, on a fake clock that sleep and each
+# Runs the PHP source step (ubuntu-26.04/01-php-source.sh), for PHP 8.4, with apt-get, date and
+# sleep stubbed, on a fake clock that sleep and each
 # apt-get run move on: sync errors that clear pass after three waits of 60 s; sync errors that last
 # stop after ten minutes (eleven tries), as does a slow apt-get (200 s a run, three tries), with the
 # message as the last line; another error stops at once, with apt's first error as the last line.
-# Each try updates the sury.org source only. As root in a throwaway container, as php-source.sh
+# Each try updates the sury.org source only. As root in a throwaway container, as the step
 # writes /etc/apt. For CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,7 +12,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
-sed 's/{codename}/resolute/g' ubuntu-26.04/php-source.sh > "$tmp/php-source.sh"
+{ echo PHP=8.4; cat ubuntu-26.04/01-php-source.sh; } > "$tmp/php-source.sh"
 
 # apt-get notes its arguments, takes APT_SECS on the clock, and fails the first FAILS runs with
 # ERROR, then apt's closing line.

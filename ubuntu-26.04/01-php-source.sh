@@ -1,7 +1,12 @@
+# 1. The PHP source: only for another PHP than Ubuntu 26.04's own (8.5), before step 1's packages.
+STEP='1. PHP source'
+if [ "$PHP" = 8.5 ]; then
+  echo "Ubuntu's own PHP $PHP: no other source"
+else
 # D-5: another PHP than Ubuntu's own comes from packages.sury.org/php (Ondřej Surý), a fixed
 # source with its signing key pinned, 15058500A0235D97F5D10063B188E2B695BD4743 (RSA 3072, from
 # https://packages.sury.org/php/apt.gpg; D-12: it expires 2028-02-04). It replaces the Launchpad
-# PPA, which step 1 removes.
+# PPA, which step 1 removes. Suites: resolute, Ubuntu 26.04's codename.
 install -d -m 755 /etc/apt/keyrings
 cat > /etc/apt/keyrings/sury-php.asc <<'KEY'
 -----BEGIN PGP PUBLIC KEY BLOCK-----
@@ -79,12 +84,12 @@ KEY
 cat > /etc/apt/sources.list.d/sury-php.sources <<'SOURCES'
 Types: deb
 URIs: https://packages.sury.org/php
-Suites: {codename}
+Suites: resolute
 Components: main
 Signed-By: /etc/apt/keyrings/sury-php.asc
 SOURCES
 # While packages.sury.org syncs its mirrors, an index can have the wrong size for a while. apt-get
-# update reads this source only (step 1 updated Ubuntu's just before, and keeps those lists). On a
+# update reads this source only (the user data updated Ubuntu's just before, and keeps those lists). On a
 # sync error it tries again every 60 s, for ten minutes, then stops the step with a message; on any
 # other error it stops at once, with apt's first error. Either is the last line of the step's
 # output, the line a first boot reports. No fallback to Ubuntu's PHP: the server gets the PHP
@@ -99,3 +104,4 @@ until SURY_OUT=$(apt-get update -q -o Dir::Etc::SourceList=/etc/apt/sources.list
   sleep 60
 done
 printf '%s\n' "$SURY_OUT"
+fi

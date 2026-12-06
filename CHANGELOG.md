@@ -6,6 +6,28 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.13.0
+
+### Changed
+
+- The first boot runs from this release. The user data (`ubuntu-26.04/bootstrap`) holds only: the shell options, the first boot's values, the failure report, the values, root's password lock, `recipes.conf`, apt's retries and timers, eeploi-helper's download and install, one call (`eeploi-helper first-boot VERSION PROVIDER`) and, after it, the report of the host keys. The helper runs every step of `ubuntu-26.04/steps`, each as a script of its own with `first-boot/start.sh` in front of it, then every check. Its size no longer grows with the steps (D-33).
+- Needs eeploi-helper 1.6.0 (`min-helper 1.6.0`), which has `first-boot`.
+- The first boot's values are in `/etc/eeploi/first-boot.conf`, root's, 0600, from the user data, and deleted after the call: `REPORT_URL`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`. `first-boot/start.sh` reads and checks them. Steps 1, 2, 4 (admin user), 5, 6 (eeploi's addresses) and 8 (real IPs) read them in place of `{database}`, `{deploy_user}`, `{admin_*}`, `{ranges}`, `{trusted_ips}` and `{real_ip}`.
+- A failure is reported once a server: by the step that fails, or by the user data for what fails outside a step. The 30-minute report window counts from the values file's time.
+- Step 2 makes the deploy user and writes eeploi's key itself: `from=` eeploi's addresses, `restrict`, as the user. An empty `TRUSTED_IPS` stops it.
+- Step 3 writes only the deploy user's sudo rule (checked with visudo). The helper, `helper.conf` and `/etc/eeploi/new-server` come from the user data (`first-boot/00-helper.sh`, was `00-helper-download.sh`).
+- The PHP source is its own step, `ubuntu-26.04/01-php-source.sh` (was `php-source.sh`, rendered into step 1). It runs before step 1, and adds nothing for Ubuntu's own PHP 8.5. Its codename is fixed (`resolute`).
+- Step 1 pins npm 11.21.3 itself (was `{npm}`). Step 10 names the helper's path itself (was `{helper_path}`).
+- The clean baseline deletes the image's users only before the helper's first good run (`/var/lib/eeploi/recipes/state`). Before, it did so only while the helper wasn't installed, and the user data now installs the helper first.
+
+### Added
+
+- A release for `generic`: every step but the clean baseline (`first-boot/00-image.sh`). It is for a server eeploi didn't create. `providers` lists the steps a provider leaves out after `without`.
+
+### Removed
+
+- The script run by hand (`bin/render.sh --no-first-boot`).
+
 ## 0.12.0
 
 ### Added

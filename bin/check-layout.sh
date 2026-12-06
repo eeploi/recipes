@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Checks the repo layout: every file in ubuntu-*/steps has a path the helper takes, exists and is no
-# link, and every step in it sets STEP=, has its .check.sh next to it, has one marker in markers
-# and is in the README table.
-# An always step holds only the values the helper fills (bin/render.sh --step). Each list of steps
+# Checks the repo layout: every file in ubuntu-*/steps and ubuntu-*/bootstrap (the user data) has a
+# path the helper takes, exists and is no link, and every step in them sets STEP=, has its .check.sh
+# next to it, has one marker in markers and is in the README table. The user data calls the helper
+# (first-boot/run.sh). Every step of the release holds only the values the helper fills, and so does
+# first-boot/start.sh, which starts each of them at a first boot (bin/render.sh --release-step). A
+# provider leaves out only steps of the release. Each list of steps
 # has a list of probes, whose probes are named, listed and in PROBES.md as below. Every D-n a
 # comment names is an entry in DECISIONS.md, numbered in order.
 set -uo pipefail
@@ -12,7 +14,8 @@ cd "$(dirname "$0")/.." || exit 1
 # Steps without a check, by name. They only run at the first boot eeploi creates. Two talk to the
 # network (the helper download, the report to eeploi), so a read-only check has nothing to read;
 # D-31: the admin user is the owner's after the first boot, so no check judges it.
-NO_CHECK='first-boot/00-helper-download.sh first-boot/04-admin-user.sh first-boot/11-report.sh'
+# The PHP source's own check is part of step 1's (ubuntu-26.04/01-packages.check.sh).
+NO_CHECK='first-boot/00-helper.sh ubuntu-26.04/01-php-source.sh first-boot/04-admin-user.sh first-boot/11-report.sh'
 
 # The helper's rule for a path in a manifest (recipe-run), as in bin/build-release.sh.
 part='[A-Za-z0-9_][A-Za-z0-9._-]*'
@@ -28,7 +31,8 @@ entry_ok() {
 }
 
 # shellcheck disable=SC2094 # bad() only prints
-for list in ubuntu-*/steps; do
+for list in ubuntu-*/steps ubuntu-*/bootstrap; do
+  [ -f "$list" ] || { bad "$list" "does not exist"; continue; }
   while IFS= read -r file || [ -n "$file" ]; do
     case "$file" in '' | '#'*) continue ;; esac
     entry_ok "$list" "$file" || continue
@@ -53,6 +57,29 @@ for list in ubuntu-*/steps; do
     grep -qF "\`$file\`" README.md || bad "$file" "is not in the README table"
   done < "$list"
 done
+
+# The user data next to each list of steps calls the helper. Every step of the release, and
+# first-boot/start.sh, renders with the helper's values alone.
+for steps in ubuntu-*/steps; do
+  grep -qxF first-boot/run.sh "${steps%/steps}/bootstrap" || bad "${steps%/steps}/bootstrap" "does not call the helper (first-boot/run.sh)"
+  grep -qxF first-boot/start.sh "$steps" || bad "$steps" "has no first-boot/start.sh"
+  while IFS= read -r file; do
+    [ -f "$file" ] || continue
+    bin/render.sh --release-step "$file" > /dev/null 2>&1 || bad "$file" "is in the release, and holds a value the helper does not fill"
+  done < <(grep -E '/[0-9][0-9]-[^/]*\.sh$' "$steps")
+done
+bin/render.sh --release-step stack/09-logs.sh > /dev/null 2>&1 || bad first-boot/start.sh "holds a value the helper does not fill"
+
+# Each line in providers: a name, then the steps of the release it leaves out, if any.
+# shellcheck disable=SC2094 # bad() only prints
+while read -r provider word rest || [ -n "$provider" ]; do
+  case "$provider" in '' | '#'*) continue ;; esac
+  [ -z "$word" ] || [ "$word" = without ] || { bad providers "$provider: a name, then without and steps, or nothing"; continue; }
+  [ -z "$word" ] || [ -n "$rest" ] || bad providers "$provider: without, and no step"
+  for file in $rest; do
+    grep -qxF "$file" ubuntu-*/steps || bad providers "$provider: $file is no step of the release"
+  done
+done < providers
 
 # Every list of steps has a list of probes next to it. Each probe in it has a path the helper
 # takes, exists, is no link, is named NN-name.probe.sh with a name no other probe in the list has,
@@ -91,7 +118,7 @@ while read -r marker file flags rest || [ -n "$marker" ]; do
   for flag in ${flag_list[@]+"${flag_list[@]}"}; do
     case "$flag" in security | needs-restart | needs-reboot) ;; *) bad markers "$file: $flag is no flag (security, needs-restart, needs-reboot)" ;; esac
   done
-  grep -qxF "$file" ubuntu-*/steps || bad markers "$file is in no list of steps"
+  grep -qxF "$file" ubuntu-*/steps ubuntu-*/bootstrap || bad markers "$file is in no list of steps"
   # A step without a check, or one for a server eeploi creates, never runs on a live server.
   case " $NO_CHECK " in *" $file "*) no_check=1 ;; *) no_check=0 ;; esac
   if [ "$marker" != first-boot ] && { [[ "$file" == first-boot/* ]] || [ "$no_check" -eq 1 ]; }; then

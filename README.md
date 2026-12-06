@@ -10,15 +10,15 @@
 
 What [eeploi](https://eeploi.com) runs on a server it sets up, one bash file per step. You can read every line that runs as root right here.
 
-eeploi keeps a pinned copy of these files, at a fixed commit, and renders them into the script a new server runs once, as root, at its first boot (cloud-init user data). Nothing on the server downloads this repo.
+A new server runs a small script once, as root, at its first boot (cloud-init user data): the user data, made from the files in `ubuntu-26.04/bootstrap` with eeploi's values. It installs eeploi-helper, which downloads a signed release of this repo, checks every file against the signed manifest and runs the steps. Later, the helper runs a newer release's `always` steps the same way (`recipe-run`).
 
 ## Layout
 
 | Folder | Holds |
 |---|---|
 | `stack/` | The steps every Ubuntu release shares: apt retries, the deploy user, sudo, SSH, the firewall, fail2ban, updates, nginx, logs, start; and their probes |
-| `ubuntu-26.04/` | What differs per Ubuntu release: the list of steps (`steps`), the list of probes (`probes`), cloud-init's start after AppArmor (`00-cloud-init.sh`), the packages (`01-packages.sh`) and their probes, and the source for another PHP version than Ubuntu's (`php-source.sh`) |
-| `first-boot/` | Only for a server eeploi creates: the report of a failed step, the root password lock, the clean baseline (what the provider's image added), the swap file, the helper download, the owner's admin user, the first updates and the report of the host keys and addresses |
+| `ubuntu-26.04/` | What differs per Ubuntu release: the user data (`bootstrap`), the list of steps (`steps`), the list of probes (`probes`), cloud-init's start after AppArmor (`00-cloud-init.sh`), the source for another PHP version than Ubuntu's (`01-php-source.sh`), the packages (`01-packages.sh`) and their probes |
+| `first-boot/` | Only at a first boot: the first boot's values, the report of a failed step, the root password lock, the clean baseline (what the provider's image added), the swap file, the helper download and the call to it, the owner's admin user, the first updates and the report of the host keys and addresses |
 | `bin/` | Not part of a server's script: the layout check, the render of the steps that shellcheck reads, the run of each `always` step twice (CI), the test that each check is read-only (CI), the test of the report to eeploi (CI), the test of the PHP source's retry (CI), the tests of the probes and of the helper's server report (CI), the test of the admin user (CI), the release command and its build, and the test of the release command against a fake GitHub (CI) |
 
 ## Decisions
@@ -27,39 +27,41 @@ eeploi keeps a pinned copy of these files, at a fixed commit, and renders them i
 
 ## Steps
 
-`ubuntu-26.04/steps` lists the files in the order they run, one per line. eeploi joins them with an empty line between each. Without a first boot, for a script printed to run by hand, the `first-boot/` lines are left out.
+Two lists, each in the order its files run:
+
+- **`ubuntu-26.04/bootstrap`: the user data.** eeploi renders it with its values, an empty line between each file. It holds only what must run before eeploi-helper can run the release, the one call to it (`first-boot/run.sh`) and the report of the host keys after it. It writes the first boot's values to `/etc/eeploi/first-boot.conf`, which `first-boot/start.sh` reads, and deletes it after the call.
+- **`ubuntu-26.04/steps`: the release.** At a first boot eeploi-helper runs every step (`eeploi-helper first-boot VERSION PROVIDER`), each as a script of its own: `stack/start.sh`, `stack/values.sh`, `first-boot/start.sh`, then the step under `set -euo pipefail`. On a live server it runs only the `always` steps, without `first-boot/start.sh` (`recipe-run VERSION PROVIDER`). Either way it fills in only `{user}`, `{port}`, `{php}`, `{version}` and `{name}`.
 
 Each step sets `STEP` to its number and name, so a failure reports the step it failed in.
 
 | Step | File | Does |
 |---|---|---|
-| 0 | `first-boot/00-lock-root.sh` | Locks root's password and records that it did (`/etc/eeploi/root-locked`) |
-| 0 | `stack/00-values.sh` | Writes the values to `/etc/eeploi/recipes.conf` (Values): `DEPLOY_USER`, `SSH_PORT`, `PHP` and `PROVIDER` (`{provider}`, by the helper's name rule, checked before anything is written) |
-| 0 | `stack/00-apt-retries.sh` | apt tries a dropped connection five more times; an install or upgrade waits up to five minutes for dpkg's lock |
+| 0 | `first-boot/00-lock-root.sh` | User data. Locks root's password and records that it did (`/etc/eeploi/root-locked`) |
+| 0 | `stack/00-values.sh` | User data. Writes the values to `/etc/eeploi/recipes.conf` (Values): `DEPLOY_USER`, `SSH_PORT`, `PHP` and `PROVIDER` (`{provider}`, by the helper's name rule, checked before anything is written) |
+| 0 | `stack/00-apt-retries.sh` | User data, and again in the release. apt tries a dropped connection five more times; an install or upgrade waits up to five minutes for dpkg's lock |
 | 0 | `ubuntu-26.04/00-cloud-init.sh` | cloud-init-local starts after AppArmor (`/etc/systemd/system/cloud-init-local.service.d/10-after-apparmor.conf`), so it doesn't race the rename of the network card at boot; a workaround for canonical/cloud-init#7210 (D-29) |
-| 0 | `first-boot/00-apt-timers.sh` | Stops apt's daily timers for the rest of the first boot and waits up to five minutes for a daily job already running, as `apt-get update` doesn't wait for apt's lock; they stay enabled, and the reboot after the first boot starts them again |
-| 0 | `first-boot/00-image.sh` | Clean baseline: deletes every user the image made (a regular UID, but the deploy user and the owner's admin user; only before eeploi-helper is there and without the record), with its group, and its home when that is `/home/<name>`, and cloud-init's sudo rule for them (`/etc/sudoers.d/90-cloud-init-users`), and records their names (`/etc/eeploi/image-users`); purges `droplet-agent`, `droplet-agent-keyring` and `modemmanager` when installed and each goes alone (a purge that would take another package leaves it), and droplet-agent's apt source and pin; tells cloud-init not to log key fingerprints (`/etc/cloud/cloud.cfg.d/90-eeploi.cfg`), which fails on a deleted default user; turns off and deletes swap files in fstab but eeploi's; deletes sysctl files in `/etc/sysctl.d` no package owns, locked ones too, but eeploi's. cloud-init, the network config, the provider's apt mirror and snapd stay (D-32) |
+| 0 | `first-boot/00-apt-timers.sh` | User data. Stops apt's daily timers for the rest of the first boot and waits up to five minutes for a daily job already running, as `apt-get update` doesn't wait for apt's lock; they stay enabled, and the reboot after the first boot starts them again |
+| 0 | `first-boot/00-image.sh` | Clean baseline: deletes every user the image made (a regular UID, but the deploy user and the owner's admin user; only before the helper's first good run of a release, `/var/lib/eeploi/recipes/state`, and without the record), with its group, and its home when that is `/home/<name>`, and cloud-init's sudo rule for them (`/etc/sudoers.d/90-cloud-init-users`), and records their names (`/etc/eeploi/image-users`); purges `droplet-agent`, `droplet-agent-keyring` and `modemmanager` when installed and each goes alone (a purge that would take another package leaves it), and droplet-agent's apt source and pin; tells cloud-init not to log key fingerprints (`/etc/cloud/cloud.cfg.d/90-eeploi.cfg`), which fails on a deleted default user; turns off and deletes swap files in fstab but eeploi's; deletes sysctl files in `/etc/sysctl.d` no package owns, locked ones too, but eeploi's. cloud-init, the network config, the provider's apt mirror and snapd stay (D-32) |
 | 0 | `first-boot/00-swap.sh` | eeploi's own swap file, `/eeploi-swap`: 2 GB or a tenth of the root disk, whichever is less, read from the disk; on at once and in fstab, before the packages install. `vm.swappiness` 10 (`/etc/sysctl.d/60-eeploi-swap.conf`). A swap file already on stays as it is |
-| 0 | `first-boot/00-helper-download.sh` | Downloads eeploi-helper and checks its signature and SHA-256 |
-| 1 | `ubuntu-26.04/01-packages.sh` | nginx, PHP, Node, Redis, Supervisor and the database without recommended packages, Composer and a pinned npm, without Ubuntu's `globalignorefile` and its update notice |
-| 2 | `stack/02-deploy-user.sh` | The deploy user, with eeploi's key only; cron and at for root and that user only; PHP-FPM's stock `[www]` pool closed (on demand, two workers, a socket only root may open), no `X-Powered-By` header, no session upload progress |
-| 3 | `stack/03-sudo.sh` | eeploi-helper and its one sudo rule |
+| 0 | `first-boot/00-helper.sh` | User data. Downloads eeploi-helper and checks its signature and SHA-256 (`{helper_download}`, eeploi renders it), installs it (root's, 0755), with `/etc/eeploi/helper.conf` naming the deploy user and the marker that allows `firewall-close-22` (`/etc/eeploi/new-server`) |
+| 1 | `ubuntu-26.04/01-php-source.sh` | Only for another PHP than Ubuntu's own (8.5): packages.sury.org/php (Ondřej Surý) as a fixed source, with its signing key (15058500A0235D97F5D10063B188E2B695BD4743) pinned. When `apt-get update` of that source fails with a sync error, as while packages.sury.org syncs its mirrors, it tries again every 60 seconds for ten minutes, then stops with "The PHP source is updating; try again later." Any other error stops it at once, with apt's first error. Its check is part of step 1's |
+| 1 | `ubuntu-26.04/01-packages.sh` | Removes the Launchpad PPA, which has no builds for 26.04; nginx, PHP, Node, Redis, Supervisor and the database (`DATABASE`) without recommended packages, Composer and a pinned npm, without Ubuntu's `globalignorefile` and its update notice |
+| 2 | `stack/02-deploy-user.sh` | The deploy user, with eeploi's key only (`DEPLOY_KEY`), only from eeploi's addresses (`from=` with `TRUSTED_IPS`) and `restrict`; cron and at for root and that user only; PHP-FPM's stock `[www]` pool closed (on demand, two workers, a socket only root may open), no `X-Powered-By` header, no session upload progress |
+| 3 | `stack/03-sudo.sh` | The deploy user's one sudo rule: eeploi-helper |
 | 4 | `stack/04-ssh.sh` | SSH on its own port, keys only, no root login, logins only for the groups of the deploy user, `sudo` and `eeploi-ssh` (made here, and its check needs it empty: for site users' keys later; the deploy user's group holds no one else); stops before any change when `sudo` has a member other than the admin user (at a first boot step 0 has deleted the image's users), three tries, no forwarding but local (`ssh -L`, TCP and Unix sockets), Diffie-Hellman groups of 3072 bits and up (in `/etc/ssh/eeploi-moduli`), no NIST curves or SHA-1 offered, host keys ed25519 and RSA |
-| 4 | `first-boot/04-admin-user.sh` | The owner's admin user, when the user data has one (`{admin_user}`, `{admin_key}`, `{admin_hash}`): a home and bash, in `sudo` (which asks for its password), the password from a SHA-512 or yescrypt hash, and the one public key (ed25519, ECDSA P-256 or RSA of 3072 bits and up) without options. First it stops when `sudo` has a member or is a user's main group, also without values (step 0 has deleted the image's users). All three values are checked before anything is written (the name 3 to 12 lowercase letters, not one the helper reserves); none is no admin user. The home is 750. Records the name in `/etc/eeploi/admin-user` and verifies the user once; no check, as the user is the owner's after the first boot (D-31) |
-| 5 | `stack/05-firewall.sh` | UFW: SSH, and HTTPS from Cloudflare only |
+| 4 | `first-boot/04-admin-user.sh` | The owner's admin user, when the user data has one (`ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`): a home and bash, in `sudo` (which asks for its password), the password from a SHA-512 or yescrypt hash, and the one public key (ed25519, ECDSA P-256 or RSA of 3072 bits and up) without options. First it stops when `sudo` has a member or is a user's main group, also without values (step 0 has deleted the image's users). All three values are checked before anything is written (the name 3 to 12 lowercase letters, not one the helper reserves); none is no admin user. The home is 750. Records the name in `/etc/eeploi/admin-user` and verifies the user once; no check, as the user is the owner's after the first boot (D-31) |
+| 5 | `stack/05-firewall.sh` | UFW: SSH, and HTTPS from Cloudflare only (`RANGES`) |
 | 6 | `stack/06-fail2ban.sh` | fail2ban for SSH: bans of 1 hour that double with each new ban within a day (capped at a week), and the recidive jail (five bans in a day: every port, a week); taken at once by a running fail2ban; the old jail stays when fail2ban refuses the new one |
-| 6 | `stack/06-fail2ban-trusted.sh` | eeploi's own addresses, one each, never banned by any jail (`/etc/fail2ban/jail.d/eeploi-trusted.conf`); the old file stays when fail2ban refuses the new one |
+| 6 | `stack/06-fail2ban-trusted.sh` | eeploi's own addresses, one each, never banned by any jail (`TRUSTED_IPS`, `/etc/fail2ban/jail.d/eeploi-trusted.conf`); the old file stays when fail2ban refuses the new one |
 | 7 | `stack/07-updates.sh` | Security updates only, Ubuntu's and Ubuntu Pro's (Ubuntu's own list of origins cleared), and every update of a PHP from packages.sury.org, services restarted after one, a package update keeps the config files eeploi changed, the SCTP, RDS and TIPC kernel modules blocked, no ICMP redirects taken or sent, no IPv6 temporary addresses, BBR (`tcp_bbr` loaded at boot, `/etc/modules-load.d/60-eeploi-bbr.conf`), martians logged (`/etc/sysctl.d/60-eeploi-network.conf`, and in UFW's own `/etc/ufw/sysctl.conf`, which UFW applies at boot after it), no restart by Ctrl+Alt+Del (`ctrl-alt-del.target` masked, `CtrlAltDelBurstAction=none` in `/etc/systemd/system.conf.d/60-eeploi-ctrl-alt-del.conf`) |
 | 7 | `first-boot/07-upgrade.sh` | Installs every update Ubuntu offers this server now, once, new packages they need included and none removed; a failed update fails the first boot; records it in `/etc/eeploi/updated`; stops apt's timers again, as an apt update starts them. No reboot: that comes after the first boot |
-| 8 | `stack/08-real-ip.sh` | Real visitor IPs: nginx takes `CF-Connecting-IP` from Cloudflare's ranges (`/etc/nginx/conf.d/cloudflare.conf`) |
+| 8 | `stack/08-real-ip.sh` | Real visitor IPs: nginx takes `CF-Connecting-IP` from Cloudflare's ranges (`RANGES`, `/etc/nginx/conf.d/cloudflare.conf`) |
 | 8 | `stack/08-nginx.sh` | No nginx version in headers and error pages (`server_tokens off` in `/etc/nginx/nginx.conf`), room for large FastCGI headers, no default site, a catch-all that refuses the TLS handshake for unknown hosts; taken at once by a running nginx; the old config comes back when nginx refuses the new one or doesn't reload |
 | 9 | `stack/09-logs.sh` | Log rotation for eeploi's worker and scheduler logs |
 | 10 | `stack/10-start.sh` | Starts the services, checks SSH listens on IPv4 |
-| 11 | `first-boot/11-report.sh` | Sends the host keys and the server's public IPv6, if any, to eeploi over IPv4, every 30 seconds until eeploi takes or refuses them |
+| 11 | `first-boot/11-report.sh` | User data, after the release. Sends the host keys and the server's public IPv6, if any, to eeploi over IPv4, every 30 seconds until eeploi takes or refuses them |
 
-`php-source.sh` adds packages.sury.org/php (Ondřej Surý) as a fixed source for another PHP than Ubuntu's own (8.3 and 8.4 on 26.04), with its signing key (15058500A0235D97F5D10063B188E2B695BD4743) pinned, and removes the Launchpad PPA, which has no builds for 26.04. When `apt-get update` of that source fails with a sync error, as while packages.sury.org syncs its mirrors, it tries again every 60 seconds for ten minutes, then stops step 1 with "The PHP source is updating; try again later." Any other error stops step 1 at once, with apt's first error.
-
-`stack/start.sh`, `first-boot/start.sh` and `stack/values.sh` are no steps: they set the shell options, the reports to eeploi and the values. Nor is `stack/fingerprint.sh` (Fingerprint), which is not part of a server's script, nor are the probes ([PROBES.md](PROBES.md)).
+`stack/start.sh`, `first-boot/start.sh`, `stack/values.sh`, `first-boot/values.sh` and `first-boot/run.sh` are no steps: they set the shell options, the reports to eeploi and the values, and call the helper. Nor is `stack/fingerprint.sh` (Fingerprint), which is not part of a server's script, nor are the probes ([PROBES.md](PROBES.md)).
 
 ## Markers
 
@@ -77,7 +79,7 @@ The markers are not part of a server's script, so a new server gets the same scr
 
 ## Checks
 
-Each step `NN-name.sh` has a `NN-name.check.sh` next to it: a read-only check that the step left the server as it should. A check reads the same values (`DEPLOY_USER`, `SSH_PORT`, `PHP`) and writes nothing. In `bin/render.sh --checks` each check runs in its own subshell under `set -e`, so any line that fails fails it, and prints `ok` or `failed` with its file. Checks are not part of the first boot yet.
+Each step `NN-name.sh` has a `NN-name.check.sh` next to it: a read-only check that the step left the server as it should. A check reads the same values (`DEPLOY_USER`, `SSH_PORT`, `PHP`) and writes nothing. In `bin/render.sh --checks` each check runs in its own subshell under `set -e`, so any line that fails fails it, and prints `ok` or `failed` with its file. At a first boot the helper runs every check after the steps, and a check that fails fails the first boot.
 
 The lock-root check needs root's password locked. Once step 0 has locked it (`/etc/eeploi/root-locked`, root's), a password the owner set later (the provider's Reset root password) passes too, with the note "root has a password (set after the first boot); root can't log in over SSH". No password never passes.
 
@@ -91,11 +93,12 @@ Two jobs run on every pull request and every push to `main`.
 Each test case is a comment in `.github/workflows/ci.yml`, next to the step that runs it.
 
 - **`check`**: the files, the release build and each step on its own.
-  Every `.sh` passes `bash -n`, and shellcheck passes on the script `bin/render.sh` makes from the steps (they are fragments), on the checks and on `bin/`.
+  Every `.sh` passes `bash -n`, and shellcheck passes on the scripts `bin/render.sh` makes from the steps (they are fragments): the whole first boot, the user data and each step as the helper runs it; on the checks and on `bin/`.
   The layout holds: `bin/check-layout.sh` says what it checks.
   Every `minisign -V` takes only a prehashed signature.
   The first boot's report to eeploi works against a fake eeploi, and step 11 sends it over IPv4, with the server's IPv6 and without one.
-  A release builds from a tag, matches its manifest, and refuses what the helper would refuse.
+  The first boot's values are written root's and 0600, read as given and never as bash, refused when the file or a value is wrong, and a failure is reported once a server.
+  A release builds from a tag, matches its manifest, and refuses what the helper would refuse; `generic`'s manifest has every step but the clean baseline.
   `--verify` takes only a release that is unchanged and signed, prehashed, with the right key.
   The key in `minisign.pub` is `RECIPES_PUBKEY` in the helper release CI pins (`HELPER_TAG`), and the provider name rule in `bin/` is the one `recipe-run` checks there.
   The values `bin/release` reads from the commit (`bin/release-values.sh`) read from this tree: one `HELPER_TAG` line, one `HELPER_PUBKEY` line and the providers.
@@ -105,7 +108,8 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   The clean baseline, run twice, removes an image's users, cloud-init's sudo rule, droplet-agent's apt source, swap files in fstab and sysctl files no package owns, and deletes no user made after it.
   The fingerprint prints only known facts.
   In a fresh Ubuntu 26.04 container without the software, each probe prints nothing but the apt and kernel ones, and no error.
-- **`server`**: a whole server, built as eeploi builds one, passes the helper's own `recipe-run`, with Ubuntu's own PHP and with a PHP from packages.sury.org.
+- **`server`**: a whole server, built from the user data as eeploi renders it, passes the helper's own `recipe-run`, with Ubuntu's own PHP and with a PHP from packages.sury.org.
+  The first boot runs every step of the release, each as a script of its own, then every check, and reports the host keys once, with no failure; its values file is gone after it.
   The helper is the release CI pins, with only its recipes key and its release address changed for a test key and a local server.
   `recipe-run` on a release built in CI ends `result ok` twice, the second time with every step the same, and fails when a check fails.
   After the first boot's updates no update waits, and their check fails without the record they leave (`/etc/eeploi/updated`).
@@ -126,11 +130,23 @@ A CI change updates the comments in `ci.yml`. This section changes only when wha
 
 ## Values
 
-eeploi fills in the values before the script goes to the server:
+eeploi fills in the user data's values before it goes to the server:
 
-- `{name}` inside a line is one value, such as `{user}`, `{port}` or `{ranges}`.
-- `{admin_user}`, `{admin_key}` and `{admin_hash}` (step 4, first boot only) are each one line of data in a quoted here-document, never bash: no newline in them. All three empty is no admin user.
-- `{name}` alone on its line stands for whole lines that eeploi renders itself, such as `{helper_install}`. When it is empty, the line goes too.
+- `{name}` inside a line is one value, such as `{user}`, `{port}`, `{provider}` or `{recipes_version}`.
+- `{report_url}`, `{deploy_key}`, `{trusted_ips}`, `{ranges}`, `{database}`, `{admin_user}`, `{admin_key}` and `{admin_hash}` are data in a quoted here-document (`first-boot/values.sh`), never bash. None may hold a newline. All three admin values empty means no admin user.
+- `{helper_download}`, alone on its line, stands for the lines that download eeploi-helper and check it, which eeploi renders itself.
+
+The user data writes those eight to `/etc/eeploi/first-boot.conf` as `KEY=value` lines (`REPORT_URL`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`). The file is root's, 0600, and goes once the release has run. `first-boot/start.sh` reads it, never sources it, and stops on:
+
+- a file someone else may read;
+- a key twice, or a key it doesn't know;
+- a report URL that isn't one;
+- a deploy key that isn't a bare public key;
+- addresses or ranges holding anything but addresses;
+- no ranges;
+- a database eeploi doesn't install (`mariadb-server`, `mysql-server`, `postgresql` or none).
+
+In the release, the helper fills in only `{user}`, `{port}`, `{php}`, `{version}` and `{name}`.
 
 Step 0 writes the values a later run of the steps needs to `/etc/eeploi/recipes.conf`, root's, 0644. One `KEY=value` per line, each key once, `#` comments, nothing else. It is read, never sourced:
 
@@ -138,6 +154,7 @@ Step 0 writes the values a later run of the steps needs to `/etc/eeploi/recipes.
 DEPLOY_USER=deploy
 SSH_PORT=10022
 PHP=8.4
+PROVIDER=hetzner
 ```
 
 Its check: `/etc/eeploi` is root's and 0755; the user (not root) and the port (22 or 10000 to 32767) are the ones the server runs with; `PHP` only has to be a version, since the default PHP may change later.
@@ -148,7 +165,7 @@ Its check: `/etc/eeploi` is root's and 0755; the user (not root) and the port (2
 
 - **Version:** the top version heading in [CHANGELOG.md](CHANGELOG.md), `## VERSION` right after `## Unreleased`, with lines under it (CI checks that on every pull request too). `## Unreleased` must be there, first, and empty: a line under it is a change not yet in a version.
 - **Helper:** `HELPER_TAG` in `.github/workflows/ci.yml` (`v1.2.0` is `1.2.0`), the helper release CI tested. The one line must read `  HELPER_TAG: vN.N.N`, nothing else.
-- **Providers:** the lines of `providers`, one name each, by the helper's rule; `#` lines and empty ones skipped. At least one, none twice.
+- **Providers:** the lines of `providers`, one name each, by the helper's rule, then optionally `without` and the steps of the release that provider leaves out (`generic`: a server eeploi didn't create, without step 0's clean baseline); `#` lines and empty ones skipped. At least one, none twice.
 
 Any of these it can't read stops it before anything else, and so does any argument but `--check`. To release, write the version's changes under `## Unreleased`, then rename that heading to `## VERSION` and put an empty `## Unreleased` above it, in a pull request. The date is the GitHub release's, never in the file.
 
@@ -171,7 +188,7 @@ It first shows an overview: the previous version (the highest `v*` tag on GitHub
 
 Last, `RELEASED eeploi-recipes VERSION` and the SHA-256 of each file. A run that stops before publishing leaves at most a draft, with no tag, and says so: check it, delete it (`gh release delete vVERSION -R eeploi/recipes`) and run again. Until it is gone, the checks stop on it. A run that stops before publishing also removes `dist/VERSION/`, so the next run finds it free. A run that stops after publishing has released the version, and says so.
 
-`bin/build-release.sh VERSION MIN_HELPER PROVIDER...` (it keeps its values: `bin/release` passes them) builds a release from its tag `vVERSION`, not from the working copy, in `dist/VERSION/`. `RECIPES_COMMIT` builds it from that commit instead, before the tag exists, as `bin/release` does; a tag `vVERSION` on another commit is refused, and the files are the same, byte for byte, as from a tag on that commit. It makes one package with every file a server runs (`recipes-VERSION.tar.gz`) and a manifest per provider and Ubuntu release (`recipes-VERSION-PROVIDER-ubuntu-26.04.manifest`). It refuses a file that is not a plain file, such as a link, a path the helper refuses (each part must match `[A-Za-z0-9_][A-Za-z0-9._-]*`, so none starts with `-` or `.`), and a NUL in a list of steps or in `markers`, which bash would drop unseen. It signs nothing. The signature covers the whole manifest, and the manifest has the SHA-256 of every file.
+`bin/build-release.sh VERSION MIN_HELPER PROVIDER...` (it keeps its values: `bin/release` passes them) builds a release from its tag `vVERSION`, not from the working copy, in `dist/VERSION/`. `RECIPES_COMMIT` builds it from that commit instead, before the tag exists, as `bin/release` does; a tag `vVERSION` on another commit is refused, and the files are the same, byte for byte, as from a tag on that commit. It makes one package with every file a server runs (`recipes-VERSION.tar.gz`) and a manifest per provider and Ubuntu release (`recipes-VERSION-PROVIDER-ubuntu-26.04.manifest`), without the steps the provider leaves out in `providers`. It refuses a file that is not a plain file, such as a link, a path the helper refuses (each part must match `[A-Za-z0-9_][A-Za-z0-9._-]*`, so none starts with `-` or `.`), and a NUL in a list of steps or in `markers`, which bash would drop unseen. It signs nothing. The signature covers the whole manifest, and the manifest has the SHA-256 of every file.
 
 `bin/build-release.sh --verify VERSION MIN_HELPER PROVIDER...`, with the same values, builds the release again from its tag (or `RECIPES_COMMIT`) and changes nothing. `dist/VERSION/` must hold exactly the files built, with the same bytes, and a `.minisig` per manifest that verifies the manifest built against `minisign.pub`, the recipes public key (its key id is in its first line). Only prehashed signatures (algorithm `ED`, minisign's default) count: a legacy one (`minisign -l`, `Ed`) is refused, as the helper refuses it. A manifest signed with another key, a stale signature or a changed file fails here, before upload. `RECIPES_DIR` sets another folder to verify than `dist/VERSION/`, with `--verify` only. The key in `minisign.pub` must be the same as `RECIPES_PUBKEY` in eeploi-helper.
 
@@ -186,7 +203,7 @@ step <sha256> <marker> <introduced> <changed> <flags|-> <path>
 file <sha256> <path>
 ```
 
-`min-helper` is the eeploi-helper release needed to run it. The `step` lines are in run order, with the marker and flags from `markers`, the release the step came in and the first release since which it is the same. The `file` lines are the other files a run reads: `start.sh`, `values.sh`, the checks, the probes (in the order of `probes`), `php-source.sh` and `fingerprint.sh`.
+`min-helper` is the eeploi-helper release needed to run it. The `step` lines are in run order, with the marker and flags from `markers`, the release the step came in and the first release since which it is the same. The `file` lines are the other files a run reads: `start.sh`, `values.sh`, `first-boot/start.sh`, the checks (also those of the user data's steps), the probes (in the order of `probes`) and `fingerprint.sh`.
 
 ## Fingerprint
 

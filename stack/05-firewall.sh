@@ -6,5 +6,6 @@ ufw default allow outgoing
 ufw allow "$SSH_PORT/tcp" comment 'ssh'
 # Keep 22 open until the new port is tested, or this session drops before SSH moves.
 [ "$SSH_PORT" = 22 ] || ufw allow 22/tcp comment 'ssh, remove after testing the new port'
-for range in {ranges}; do ufw allow from "$range" to any port 443 proto tcp comment 'cloudflare'; done
+read -ra ranges <<< "$RANGES"
+for range in "${ranges[@]}"; do ufw allow from "$range" to any port 443 proto tcp comment 'cloudflare'; done
 ufw --force enable

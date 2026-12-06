@@ -41,7 +41,8 @@ server=$!
 for _ in $(seq 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
 port=$(cat "$tmp/port")
 
-# report() and step 11 as the server runs them, from one render of the first boot. Step 11 reads
+# report() and step 11 as the server runs them, from one render of the first boot. Each case
+# counts the cap from its own start (REPORT_FROM). Step 11 reads
 # the host keys from $tmp/ssh.
 rendered=$(bin/render.sh)
 report=$(sed -n '/^report() {$/,/^}$/p' <<< "$rendered")
@@ -70,6 +71,7 @@ run_() {
   PATH="$tmp/bin:$PATH" T=$tmp bash -c "
     set -euo pipefail
     REPORT_URL='http://127.0.0.1:$port/report/secret-token?signature=secret-signature'
+    REPORT_FROM=\$(date +%s)
     $report
     $3
   " > "$tmp/out" 2>&1 && rc=0 || rc=$?

@@ -11,7 +11,7 @@ Before a pull request, run:
 git ls-files '*.sh' | xargs -n1 bash -n
 bin/check-layout.sh
 bin/render.sh | shellcheck -e SC1091 -
-bin/render.sh --no-first-boot | shellcheck -e SC1091,SC2034 -
+bin/render.sh --bootstrap | shellcheck -e SC1091 -
 bin/render.sh --checks | shellcheck -e SC1091 -
 shellcheck bin/*.sh stack/fingerprint.sh
 ```

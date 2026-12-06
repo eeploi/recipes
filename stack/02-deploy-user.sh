@@ -1,6 +1,32 @@
 # 2. Deploy user, SSH key only; PHP-FPM's stock pool closed, no PHP version in a header
 STEP='2. Deploy user'
-{deploy_user}
+# The user, only when it does not exist yet: no password (locked), it logs in with a key only.
+if ! id "$DEPLOY_USER" > /dev/null 2>&1; then
+  useradd -m -s /bin/bash "$DEPLOY_USER"
+  passwd -l "$DEPLOY_USER" > /dev/null
+fi
+# eeploi's key (DEPLOY_KEY), only from eeploi's own addresses (TRUSTED_IPS), no forwarding: an older
+# line for the same key is replaced. Written as the user itself: root never writes inside a home the
+# user controls.
+[ ! -L "/home/$DEPLOY_USER" ] || { echo "/home/$DEPLOY_USER is a link, nothing changed" >&2; exit 1; }
+read -ra deploy_ips <<< "$TRUSTED_IPS"
+deploy_from=$(IFS=,; echo "${deploy_ips[*]}")
+[ -n "$deploy_from" ] || { echo "TRUSTED_IPS is empty: no address for eeploi's key, nothing changed" >&2; exit 1; }
+read -r deploy_type deploy_blob _ <<< "$DEPLOY_KEY"
+# shellcheck disable=SC2016 # the $ are for the user's shell
+runuser -u "$DEPLOY_USER" -- bash -c '
+set -eu
+umask 077
+for path in "$3/.ssh" "$3/.ssh/authorized_keys"; do
+  [ ! -L "$path" ] || { echo "$path is a link, nothing changed" >&2; exit 1; }
+done
+mkdir -p "$3/.ssh"
+chmod 700 "$3/.ssh"
+touch "$3/.ssh/authorized_keys"
+tmp=$(mktemp "$3/.ssh/.authorized_keys.XXXXXX")
+{ grep -vF "$2" "$3/.ssh/authorized_keys" || true; echo "$1"; } > "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$3/.ssh/authorized_keys"' authorize-key "from=\"$deploy_from\",restrict $DEPLOY_KEY" "$deploy_type $deploy_blob" "/home/$DEPLOY_USER" < /dev/null
 # Each site runs as its own user, in a PHP-FPM pool of its own (eeploi-helper php-pool-write). FPM
 # needs one pool to start: [www] stays www-data's, on demand, so it holds no processes, two at most,
 # and nothing reaches it: its socket is root's, 0600 (nginx runs as www-data).

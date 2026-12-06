@@ -1,8 +1,8 @@
-# 6. fail2ban: eeploi's own addresses, never banned by any jail. D-22: eeploi fills in the list, so
+# 6. fail2ban: eeploi's own addresses, never banned by any jail. D-22: eeploi gives the list (TRUSTED_IPS), so
 #    this step stays apart from step 6, which runs on a live server too.
 STEP="6. fail2ban: eeploi's addresses"
 jail=/etc/fail2ban/jail.d/eeploi-trusted.conf
-read -ra trusted <<< '{trusted_ips}'
+read -ra trusted <<< "$TRUSTED_IPS"
 # D-23: one address each, IPv4 bare or /32, IPv6 bare or /128, no IPv4 written as IPv6. An empty
 # list is valid.
 python3 -I -c '
