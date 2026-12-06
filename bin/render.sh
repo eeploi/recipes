@@ -38,7 +38,8 @@ admin_hash='$6$exampleexample$Ox2TRf0.q3KVDMIFVBE4dniCf5I4OV7qOoQtxlUuWEQJD/CxHj
 # renders each always step with --step, so this is the one list of them.
 helper_values="s/\{user\}/deploy/g; s/\{port\}/10022/g; s/\{php\}/$php/g; s/\{version\}/26.04/g; s/\{name\}/shop.example/g"
 
-# --step on a step that isn't always: every value, as only a first boot runs it.
+# --step on a step that isn't always: every value, as only a first boot runs it, but the admin
+# user's three: bin/test-admin-user.sh puts in its own.
 helper_only=0
 if [ "$mode" = --step ] && awk -v f="$step" '$1 == "always" && $2 == f { found = 1 } END { exit !found }' markers; then helper_only=1; fi
 
@@ -54,9 +55,11 @@ render() {
       -e 's/\{helper_path\}/\/usr\/local\/sbin\/eeploi-helper/g; s/\{codename\}/resolute/g' \
       -e 's/\{trusted_ips\}/203.0.113.10 2001:db8::10\/128/g; s/\{provider\}/example/g')
     # Data, put in as it is: no sed, so no character in a key or hash means anything.
-    out=${out//'{admin_user}'/"$admin_user"}
-    out=${out//'{admin_key}'/"$admin_key"}
-    out=${out//'{admin_hash}'/"$admin_hash"}
+    if [ "$mode" != --step ]; then
+      out=${out//'{admin_user}'/"$admin_user"}
+      out=${out//'{admin_key}'/"$admin_key"}
+      out=${out//'{admin_hash}'/"$admin_hash"}
+    fi
   fi
   printf '%s\n' "$out"
   # A {name} left over is a value this script doesn't know. ${name} and $x{name} are bash.
