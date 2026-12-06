@@ -165,7 +165,7 @@ It first shows an overview: the previous version (the highest `v*` tag on GitHub
 `bin/release --check` stops there: nothing built, signed or published. Without it, it asks `Sign VERSION? [y/N]`, its only question, and on `y`:
 
 1. **Build:** `bin/build-release.sh` (below), from the checked commit: the same bytes as from a tag on it. It lists the files built.
-2. **Sign and verify:** each manifest with the recipes key, prehashed (`-H`), never `-l`; then `bin/build-release.sh --verify` against `minisign.pub`.
+2. **Sign and verify:** every manifest with the recipes key in one minisign call, so the password is asked once, prehashed (`-H`), never `-l`; then `bin/build-release.sh --verify` against `minisign.pub`.
 3. **Draft:** checks again that the folder, GitHub's `main` and its tags didn't move and no tag or release of the version appeared, then creates the GitHub release as a draft on the checked commit, with the package, the manifests and their `.minisig` files. A draft has no tag yet and can be deleted. It reads the draft back (a draft on the checked commit, the right title, only those files), downloads them, compares them byte for byte with the files built and signed, and verifies them again (`RECIPES_DIR`).
 4. **Publish:** checks that the tag is still not on GitHub, then publishes the draft. That makes the tag on the checked commit (lightweight, made by GitHub) and the release immutable: this can't be undone. A publish error says whether the release is still a draft, published, or unknown. Then it checks the release again: published, immutable, the right title and only those files, downloaded and checked as the draft, and the tag on the checked commit.
 

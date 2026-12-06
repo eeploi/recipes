@@ -486,6 +486,10 @@ first() { grep -nE "$1" <<< "$code_" | head -n 1 | cut -d: -f1; }
 check "one question" test "$(grep -c 'read -r -p' <<< "$code_")" = 1
 check "it asks before it builds" test "$(first '^read -r -p')" -lt "$(first '^RECIPES_COMMIT=.* bin/build-release.sh')"
 check "it builds before it signs" test "$(first '^RECIPES_COMMIT=.* bin/build-release.sh')" -lt "$(first 'minisign -S')"
+# One minisign call signs every manifest, so the password is asked once.
+check "one minisign call, for every manifest" test "$(grep -c 'minisign -S' <<< "$code_")" = 1
+# shellcheck disable=SC2016 # the line as it is written
+check "it signs the manifests in that call" grep -qF 'minisign -S -H -s "$key" -m "${manifests[@]}" ||' "$root/bin/release"
 
 [ "$failed" -eq 0 ] || { echo "$failed failed"; exit 1; }
 echo "All passed."
