@@ -29,14 +29,16 @@ done
 # The settings come back at boot: the file has each line.
 for setting in 'net.ipv4.conf.*.accept_redirects = 0' 'net.ipv6.conf.*.accept_redirects = 0' \
   'net.ipv4.conf.*.send_redirects = 0' 'net.ipv4.conf.all.log_martians = 1' \
-  'net.ipv4.conf.default.log_martians = 1'; do
+  'net.ipv4.conf.default.log_martians = 1' 'net.ipv6.conf.all.use_tempaddr = 0' \
+  'net.ipv6.conf.default.use_tempaddr = 0' 'net.ipv6.conf.*.use_tempaddr = 0'; do
   grep -qxF "$setting" /etc/sysctl.d/60-eeploi-network.conf || { echo "60-eeploi-network.conf: not $setting" >&2; exit 1; }
 done
-# No interface takes or sends ICMP redirects; martians are logged. An interface that goes away
-# while this runs is skipped.
+# No interface takes or sends ICMP redirects or makes IPv6 temporary addresses; martians are
+# logged. An interface that goes away while this runs is skipped.
+# D-32: use_tempaddr stands in for the cloud image's own file, which step 0 deletes.
 shopt -s nullglob
 for key in /proc/sys/net/ipv4/conf/*/accept_redirects /proc/sys/net/ipv6/conf/*/accept_redirects \
-  /proc/sys/net/ipv4/conf/*/send_redirects; do
+  /proc/sys/net/ipv4/conf/*/send_redirects /proc/sys/net/ipv6/conf/*/use_tempaddr; do
   read -r value 2>/dev/null < "$key" || continue
   [ "$value" = 0 ] || { echo "$key is not 0" >&2; exit 1; }
 done

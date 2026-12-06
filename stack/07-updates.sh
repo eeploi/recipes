@@ -50,12 +50,18 @@ done
 # traffic. Martians (packets from an address that can't be) are logged. Only what Ubuntu doesn't set
 # already; no IPv6 router advertisement lines, some providers route IPv6 by them. The * takes every
 # interface, also one that comes later. systemd-sysctl, which reads the file at boot, applies it now.
+# D-32: no IPv6 temporary addresses, as Ubuntu's cloud images set in their own file, which step 0
+# deletes: a server sends from its fixed address, the one step 11 reports. all and default don't
+# reach an interface that is up, so * too.
 cat > /etc/sysctl.d/60-eeploi-network.conf <<'SYSCTL'
 net.ipv4.conf.*.accept_redirects = 0
 net.ipv6.conf.*.accept_redirects = 0
 net.ipv4.conf.*.send_redirects = 0
 net.ipv4.conf.all.log_martians = 1
 net.ipv4.conf.default.log_martians = 1
+net.ipv6.conf.all.use_tempaddr = 0
+net.ipv6.conf.default.use_tempaddr = 0
+net.ipv6.conf.*.use_tempaddr = 0
 SYSCTL
 /usr/lib/systemd/systemd-sysctl /etc/sysctl.d/60-eeploi-network.conf
 # D-30: UFW applies its own sysctl file at boot, after systemd-sysctl, and Ubuntu's turns martian

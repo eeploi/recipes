@@ -18,6 +18,7 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 - Needs eeploi-helper 1.5.0 (`min-helper 1.5.0`), which reads `PROVIDER`.
 - Step 0 writes the provider to `/etc/eeploi/recipes.conf` as `PROVIDER=<name>`, from `{provider}` in the user data, after it checks the name by the helper's rule (a-z, 0-9 and inner -, at most 32); a bad one stops the step with nothing written. Its check needs the key, once, by that rule: the four keys `DEPLOY_USER`, `PHP`, `PROVIDER`, `SSH_PORT` (was three).
+- Step 7: no IPv6 temporary addresses (`use_tempaddr = 0` for all, default and every interface in `/etc/sysctl.d/60-eeploi-network.conf`), as Ubuntu's cloud images set in a file of their own, which the clean baseline deletes: a server sends from its fixed address. Its check needs the lines and the value 0 on every interface (D-32).
 - The first boot no longer stops on a user the image brings in `sudo`: step 0 deletes it first. Step 4 and the admin step keep their stop, for a script run by hand (D-31, changed).
 
 ## 0.11.0
