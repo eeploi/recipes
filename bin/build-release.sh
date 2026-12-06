@@ -74,7 +74,9 @@ entries() { grep -vE '^(#|$)' "$1" || true; }
 path_ok() { [[ "$1" =~ $path_name ]] || { echo "$1 is no path the helper takes: each part $part" >&2; exit 1; }; }
 for list in "$tmp"/tree/ubuntu-*/steps; do
   [ -f "${list%/steps}/probes" ] || { echo "${list#"$tmp/tree/"}: no probes next to it in $src" >&2; exit 1; }
-  while IFS= read -r file; do path_ok "$file"; done < <(entries "$list"; entries "${list%/steps}/bootstrap"; entries "${list%/steps}/probes")
+  # Read whole first: path_ok exits, and a list still being read would outlive the work folder.
+  listed_paths=$(entries "$list"; entries "${list%/steps}/bootstrap"; entries "${list%/steps}/probes")
+  while IFS= read -r file; do path_ok "$file"; done <<< "$listed_paths"
 done
 "$tmp/tree/bin/check-layout.sh" >/dev/null || { echo "$src fails bin/check-layout.sh" >&2; exit 1; }
 
