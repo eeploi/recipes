@@ -1,5 +1,5 @@
 # 7. Security updates only (and sury.org's PHP), services restarted after one, SCTP, RDS and TIPC
-# blocked, no ICMP redirects, martians logged, BBR with fq, no restart by Ctrl+Alt+Del
+# blocked, no ICMP redirects, martians logged, BBR, no restart by Ctrl+Alt+Del
 STEP='7. Updates and kernel hardening'
 # apt.conf lists add up: #clear empties Ubuntu's list of origins (50unattended-upgrades, which has the
 # release pocket in it too) and any origin pattern, so security updates only is what is set: Ubuntu's
@@ -53,9 +53,10 @@ done
 # D-32: no IPv6 temporary addresses, as Ubuntu's cloud images set in their own file, which step 0
 # deletes: a server sends from its fixed address, the one step 11 reports. all and default don't
 # reach an interface that is up, so * too.
-# D-32: TCP's BBR congestion control with the fq qdisc on every provider, as Vultr's image sets.
-# tcp_bbr is a module on Ubuntu's kernel: loaded now and at every boot, before systemd-sysctl. fq
-# takes an interface that comes up after this; the ones up now get it at the reboot.
+# D-32: TCP's BBR congestion control on every provider, as Vultr's image sets. No fq qdisc:
+# default_qdisc doesn't reach a card that is already up, and the cards come up before
+# systemd-sysctl; BBR paces itself. tcp_bbr is a module on Ubuntu's kernel: loaded now and at every
+# boot, before systemd-sysctl.
 echo tcp_bbr > /etc/modules-load.d/60-eeploi-bbr.conf
 modprobe tcp_bbr
 cat > /etc/sysctl.d/60-eeploi-network.conf <<'SYSCTL'
@@ -67,7 +68,6 @@ net.ipv4.conf.default.log_martians = 1
 net.ipv6.conf.all.use_tempaddr = 0
 net.ipv6.conf.default.use_tempaddr = 0
 net.ipv6.conf.*.use_tempaddr = 0
-net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
 SYSCTL
 /usr/lib/systemd/systemd-sysctl /etc/sysctl.d/60-eeploi-network.conf
