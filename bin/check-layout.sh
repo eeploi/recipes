@@ -7,7 +7,7 @@
 # provider leaves out only steps of the release. Each list of steps
 # has a list of probes, whose probes are named, listed and in PROBES.md as below. Every D-n a
 # comment names is an entry in DECISIONS.md, numbered in order. Step 1 and its check pin the same
-# Composer.
+# Composer and npm.
 set -uo pipefail
 export LC_ALL=C # the path rule below matches ASCII only, as the helper's
 cd "$(dirname "$0")/.." || exit 1
@@ -175,12 +175,22 @@ while IFS=: read -r file line text; do
 done < <(grep -rnE --include='*.sh' --include=release --include='*.yml' --include=markers --include=steps --include=probes \
   --exclude-dir=.git --exclude-dir=dist '#.*D-[0-9]+:' . || true)
 
-# Step 1 and its check pin the same Composer: one SHA-256 of 64 hex digits, the same in both.
+# Step 1 and its check pin the same Composer (one SHA-256 of 64 hex digits) and the same npm (one
+# NPM_VERSION of N.N.N), each the same in both.
 for step in ubuntu-*/01-packages.sh; do
-  pin=$(sed -n 's/^COMPOSER_SHA256=\([0-9a-f]\{64\}\)$/\1/p' "$step")
-  [[ $pin =~ ^[0-9a-f]{64}$ ]] || { bad "$step" "has no one COMPOSER_SHA256 of 64 hex digits"; continue; }
-  grep -qF "sha256sum < /usr/local/bin/composer)\" = '$pin  -'" "${step%.sh}.check.sh" \
-    || bad "${step%.sh}.check.sh" "does not check the Composer SHA-256 step 1 pins ($pin)"
+  check=${step%.sh}.check.sh
+  pin=$(sed -n 's/^COMPOSER_SHA256=//p' "$step")
+  if ! [[ $pin =~ ^[0-9a-f]{64}$ ]]; then
+    bad "$step" "has no one COMPOSER_SHA256 of 64 hex digits"
+  elif ! grep -qF "sha256sum < /usr/local/bin/composer)\" = '$pin  -'" "$check"; then
+    bad "$check" "does not check the Composer SHA-256 step 1 pins ($pin)"
+  fi
+  pin=$(sed -n 's/^NPM_VERSION=//p' "$step")
+  if ! [[ $pin =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+    bad "$step" "has no one NPM_VERSION of N.N.N"
+  elif ! grep -qF "package.json | head -n 1)\" = '$pin' ]" "$check"; then
+    bad "$check" "does not check the npm version step 1 pins ($pin)"
+  fi
 done
 
 [ "$fail" -eq 0 ] && echo "layout ok"
