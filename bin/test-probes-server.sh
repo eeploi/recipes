@@ -75,7 +75,8 @@ systemctl restart redis-server
 fail2ban-client set sshd banip 203.0.113.7 > /dev/null
 
 composer=$(COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-plugins --no-interaction 2> /dev/null | awk '{ print $3; exit }')
-npm=$(grep -o 'npm@[0-9.]*$' ubuntu-26.04/01-packages.sh)
+npm=$(sed -n 's/^NPM_VERSION=//p' ubuntu-26.04/01-packages.sh)
+[[ $npm =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no one NPM_VERSION in step 1: $npm" >&2; exit 1; }
 # eeploi's addresses (bin/render.sh), in the ignore list of every jail, never show either.
 secrets=(--secret PLANTED --secret 203.0.113.7 --secret 203.0.113.10 --secret 2001:db8::10)
 args=("${secrets[@]}")
@@ -94,7 +95,7 @@ for expect in 'ssh:^port 10022$' 'ssh:^permitrootlogin no$' 'ssh:^passwordauthen
   "php-fpm:^ini $php expose_php Off\$" "php-fpm:^ini $php opcache[.]validate_permission On\$" \
   'mysql:^option bind-address 127[.]0[.]0[.]1$' 'redis:^listen 127[.]0[.]0[.]1:6379$' 'redis:^password yes$' \
   'versions:^package nginx ' "versions:^package php$php-fpm " 'versions:^package mariadb-server ' \
-  "versions:^npm ${npm#npm@}\$" "versions:^composer $composer\$"; do
+  "versions:^npm $npm\$" "versions:^composer $composer\$"; do
   args+=(--expect "$expect")
 done
 [ "$php" = 8.5 ] || args+=(--expect 'postgresql:^cluster [0-9]+/main port 5432$' --expect 'postgresql:^cluster [0-9]+/main listen_addresses localhost$')

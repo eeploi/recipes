@@ -6,6 +6,10 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+### Changed
+
+- Step 1 installs npm from the registry's tarball of the pinned release, 11.21.3 (`NPM_VERSION`), checked against its pinned SHA-256 (`NPM_SHA256`) and installed from that file without fetching anything else (`--offline`), in place of `npm install -g npm@11.21.3`. A download that fails or doesn't match stops the step with a message, before npm changes. Composer's download and check share the same function (`pinned_download`). Step 1's check needs npm's pinned version, read from its `package.json`.
+
 ## 0.14.0
 
 ### Changed

@@ -118,8 +118,23 @@ fi
 apt-get install -yq --no-install-recommends nginx redis-server supervisor nodejs npm ${DATABASE:+"$DATABASE"} \
   php$PHP-fpm php$PHP-cli php$PHP-common php$PHP-curl php$PHP-mbstring php$PHP-xml php$PHP-zip \
   php$PHP-bcmath php$PHP-intl php$PHP-gd php$PHP-redis php$PHP-mysql php$PHP-pgsql php$PHP-sqlite3
-# Ubuntu's own npm can't read an `npm:` alias in `overrides`, which current lockfiles use.
-npm install -g --no-audit --no-fund --fetch-retries=5 npm@11.21.3
+# The downloads below run only once checked: pinned_download NAME URL SHA256 FILE downloads URL to
+# FILE, a temp file the caller made, and checks it against its pinned SHA256. A download that fails
+# or doesn't match: FILE goes, and the step stops with a message.
+pinned_download() {
+  curl -fsSL --retry 5 --retry-all-errors -o "$4" "$2" || { rm -f "$4"; echo "$1 did not download." >&2; exit 1; }
+  [ "$(sha256sum < "$4")" = "$3  -" ] || { rm -f "$4"; echo "$1 does not match its pinned SHA-256." >&2; exit 1; }
+}
+# Ubuntu's own npm can't read an `npm:` alias in `overrides`, which current lockfiles use. npm: one
+# pinned release, the registry's tarball checked against its pinned SHA-256, installed from that file.
+# It bundles what it needs, so the install fetches nothing (--offline). A bump is these two lines,
+# and the version in the check.
+NPM_VERSION=11.21.3
+NPM_SHA256=ee5fc68e724c4bdba38db9d96d9c661d4e736e4be7001ae44d2fbbaa52159514
+NPM_TGZ=$(mktemp --suffix=.tgz)
+pinned_download "npm $NPM_VERSION" "https://registry.npmjs.org/npm/-/npm-$NPM_VERSION.tgz" "$NPM_SHA256" "$NPM_TGZ"
+npm install -g --offline --no-audit --no-fund "$NPM_TGZ" || { rm -f "$NPM_TGZ"; exit 1; }
+rm -f "$NPM_TGZ"
 # The pinned npm takes over Ubuntu's builtin config: without globalignorefile, which npm warns about
 # on every run, and without the update notice, as eeploi pins npm. Written whole, so a run again
 # gives the same file.
@@ -137,10 +152,7 @@ COMPOSER_SHA256=04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec
 COMPOSER=/usr/local/bin/composer
 if ! { [ -f "$COMPOSER" ] && [ "$(sha256sum < "$COMPOSER")" = "$COMPOSER_SHA256  -" ]; }; then
   COMPOSER_TMP=$(mktemp "$COMPOSER.XXXXXX")
-  composer_fail() { rm -f "$COMPOSER_TMP"; echo "Composer $COMPOSER_VERSION $1" >&2; exit 1; }
-  curl -fsSL --retry 5 --retry-all-errors -o "$COMPOSER_TMP" "https://getcomposer.org/download/$COMPOSER_VERSION/composer.phar" \
-    || composer_fail 'did not download.'
-  [ "$(sha256sum < "$COMPOSER_TMP")" = "$COMPOSER_SHA256  -" ] || composer_fail 'does not match its pinned SHA-256.'
+  pinned_download "Composer $COMPOSER_VERSION" "https://getcomposer.org/download/$COMPOSER_VERSION/composer.phar" "$COMPOSER_SHA256" "$COMPOSER_TMP"
   mv -fT "$COMPOSER_TMP" "$COMPOSER"
 fi
 chown root:root "$COMPOSER"

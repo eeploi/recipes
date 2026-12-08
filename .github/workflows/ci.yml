@@ -43,7 +43,7 @@ jobs:
       # an always step, every step of the release and first-boot/start.sh hold no other value than
       # {user}, {port}, {php}, {version} and {name}; a provider leaves out only steps of the
       # release; DECISIONS.md numbers its entries in order, and every D-n a comment names is one of
-      # them.
+      # them; step 1 and its check pin the same Composer SHA-256 and npm version.
       - name: Layout
         run: bin/check-layout.sh
 
@@ -1253,12 +1253,13 @@ jobs:
       # and no update notice.
       - name: server, npm
         run: |
-          pin=$(grep -o 'npm@[0-9.]*$' ubuntu-26.04/01-packages.sh)
+          pin=$(sed -n 's/^NPM_VERSION=//p' ubuntu-26.04/01-packages.sh)
+          [[ $pin =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no one NPM_VERSION in step 1: $pin"; exit 1; }
           docker exec server runuser -u deploy -- env -i HOME=/home/deploy PATH=/usr/local/bin:/usr/bin:/bin PIN="$pin" bash -euc '
             cd
             out=$(npm --version 2>&1)
             echo "$out"
-            [ "npm@$out" = "$PIN" ]
+            [ "$out" = "$PIN" ]
             [ "$(npm config get update-notifier)" = false ]'
 
       # Step 1's check fails on Ubuntu's globalignorefile back in the pinned npm's builtin config,
@@ -1281,7 +1282,7 @@ jobs:
             bash /root/check'
 
       # Composer, as the deploy user runs it: the release step 1 pins. Step 1's Composer block (from
-      # "# Composer:" to the chmod after its fi), with a wrong SHA-256, stops with its message, leaves
+      # "# Composer:" to the chmod after its fi, with pinned_download), with a wrong SHA-256, stops with its message, leaves
       # no temp file and the Composer there as it was. The check fails on a changed byte and on
       # another owner or mode. The block puts the pinned release in place of another one and of
       # none, makes it root's and 0755 again, and a second run leaves it the same.
@@ -1296,7 +1297,9 @@ jobs:
             [[ $out == "Composer version $PIN "* ]]'
           docker exec server bash -euc '
             composer=/usr/local/bin/composer
-            sed -n "/^# Composer: /,/^chmod 755 \"\$COMPOSER\"\$/p" ubuntu-26.04/01-packages.sh > /root/composer.sh
+            { sed -n "/^pinned_download() {\$/,/^}\$/p" ubuntu-26.04/01-packages.sh
+              sed -n "/^# Composer: /,/^chmod 755 \"\$COMPOSER\"\$/p" ubuntu-26.04/01-packages.sh; } > /root/composer.sh
+            grep -qx "pinned_download() {" /root/composer.sh
             grep -q "^COMPOSER_SHA256=" /root/composer.sh
             grep -qx "chmod 755 \"\$COMPOSER\"" /root/composer.sh
             run() { bash -euo pipefail "$1"; }
@@ -1328,6 +1331,36 @@ jobs:
             inode=$(stat -c %i "$composer")
             run /root/composer.sh
             [ "$(stat -c %i "$composer")" = "$inode" ]
+            bash /root/check'
+
+      # Step 1's npm lines (from NPM_VERSION= to its builtin config, with pinned_download), with a wrong
+      # SHA-256, stop with its message, leave no temp file and npm as it was. The check fails on
+      # another npm version. Then they install the pinned npm again, with no temp file left, and the
+      # check passes.
+      - name: server, the npm download
+        run: |
+          docker exec server bash -euc '
+            pkg=/usr/local/lib/node_modules/npm/package.json
+            { sed -n "/^pinned_download() {\$/,/^}\$/p" ubuntu-26.04/01-packages.sh
+              sed -n "/^NPM_VERSION=/,/^mv -f \"\$NPMRC_TMP\" \"\$NPMRC\"\$/p" ubuntu-26.04/01-packages.sh; } > /root/npm.sh
+            grep -qx "pinned_download() {" /root/npm.sh
+            grep -q "^NPM_SHA256=" /root/npm.sh
+            grep -qx "mv -f \"\$NPMRC_TMP\" \"\$NPMRC\"" /root/npm.sh
+            run() { bash -euo pipefail "$1"; }
+            notmp() { if compgen -G "/tmp/tmp.*.tgz"; then echo "a temp file is left"; exit 1; fi; }
+            bin/render.sh --check ubuntu-26.04/01-packages.sh > /root/check
+            bash /root/check
+            cp "$pkg" /root/npm-package.json
+            sed "s/^NPM_SHA256=.*/NPM_SHA256=$(printf "%064d" 0)/" /root/npm.sh > /root/npm-bad.sh
+            if out=$(run /root/npm-bad.sh 2>&1); then echo "$out"; echo "a wrong SHA-256 passed"; exit 1; fi
+            echo "$out"
+            grep -qxE "npm [0-9.]+ does not match its pinned SHA-256[.]" <<< "$out"
+            cmp "$pkg" /root/npm-package.json
+            notmp
+            sed -i "s/^  \"version\": \"[0-9.]*\",\$/  \"version\": \"0.0.1\",/" "$pkg"
+            if bash /root/check > /dev/null 2>&1; then echo "check passed with another npm"; exit 1; fi
+            run /root/npm.sh
+            notmp
             bash /root/check'
 
       # With a PHP from packages.sury.org, step 1's check fails on another key, another source line,
