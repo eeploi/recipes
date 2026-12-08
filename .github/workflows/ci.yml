@@ -1284,8 +1284,8 @@ jobs:
       # Composer, as the deploy user runs it: the release step 1 pins. Step 1's Composer block (from
       # "# Composer:" to the chmod after its fi, with pinned_download), with a wrong SHA-256, stops
       # with its message, leaves no temp file and the Composer there as it was. The check fails on a
-      # changed byte and on another owner or mode. The block puts the pinned release in place of another one and of
-      # none, makes it root's and 0755 again, and a second run leaves it the same.
+      # changed byte and on another owner or mode. The block puts the pinned release in place of
+      # another one and of none, makes it root's and 0755 again, and a second run leaves it the same.
       - name: server, Composer
         run: |
           pin=$(sed -n 's/^COMPOSER_VERSION=//p' ubuntu-26.04/01-packages.sh)
@@ -1333,10 +1333,10 @@ jobs:
             [ "$(stat -c %i "$composer")" = "$inode" ]
             bash /root/check'
 
-      # Step 1's npm lines (from NPM_VERSION= to its builtin config, with pinned_download), with a wrong
-      # SHA-256, stop with its message, leave no temp file and npm as it was. The check fails on
-      # another npm version. Then they install the pinned npm again, with no temp file left, and the
-      # check passes.
+      # Step 1's npm lines (from NPM_VERSION= to its builtin config, with pinned_download), with a
+      # wrong SHA-256, stop with its message, leave no temp file and npm as it was. The check fails
+      # on another npm version. Then they install the pinned npm again, with no temp file left, and
+      # the check passes.
       - name: server, the npm download
         run: |
           docker exec server bash -euc '
