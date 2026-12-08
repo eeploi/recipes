@@ -128,4 +128,20 @@ NPMRC_TMP=$(mktemp "$NPMRC.XXXXXX")
 { [ ! -f "$NPMRC" ] || grep -vE '^[[:space:]]*(globalignorefile|update-notifier)[[:space:]]*=' "$NPMRC" || true; echo 'update-notifier=false'; } > "$NPMRC_TMP"
 chmod 644 "$NPMRC_TMP"
 mv -f "$NPMRC_TMP" "$NPMRC"
-[ -x /usr/local/bin/composer ] || curl -fsSL --retry 5 --retry-all-errors https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+# Composer: one pinned release, checked against its pinned SHA-256 before it is installed. A bump is
+# these two lines, and the SHA-256 in the check. Any other Composer in its place is replaced; a
+# download that fails or doesn't match leaves the one there as it was.
+COMPOSER_VERSION=2.11.3
+COMPOSER_SHA256=04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec
+COMPOSER=/usr/local/bin/composer
+if ! { [ -f "$COMPOSER" ] && [ "$(sha256sum < "$COMPOSER")" = "$COMPOSER_SHA256  -" ]; }; then
+  COMPOSER_TMP=$(mktemp "$COMPOSER.XXXXXX")
+  if ! curl -fsSL --retry 5 --retry-all-errors -o "$COMPOSER_TMP" "https://getcomposer.org/download/$COMPOSER_VERSION/composer.phar"; then
+    rm -f "$COMPOSER_TMP"; echo "Composer $COMPOSER_VERSION did not download." >&2; exit 1
+  fi
+  if [ "$(sha256sum < "$COMPOSER_TMP")" != "$COMPOSER_SHA256  -" ]; then
+    rm -f "$COMPOSER_TMP"; echo "Composer $COMPOSER_VERSION does not match its pinned SHA-256." >&2; exit 1
+  fi
+  chmod 755 "$COMPOSER_TMP"
+  mv -f "$COMPOSER_TMP" "$COMPOSER"
+fi
