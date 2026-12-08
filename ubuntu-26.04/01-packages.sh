@@ -130,18 +130,18 @@ chmod 644 "$NPMRC_TMP"
 mv -f "$NPMRC_TMP" "$NPMRC"
 # Composer: one pinned release, checked against its pinned SHA-256 before it is installed. A bump is
 # these two lines, and the SHA-256 in the check. Any other Composer in its place is replaced; a
-# download that fails or doesn't match leaves the one there as it was.
+# download that fails or doesn't match leaves the one there as it was. It is root's and 0755, also
+# when the one there had the right bytes.
 COMPOSER_VERSION=2.11.3
 COMPOSER_SHA256=04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec
 COMPOSER=/usr/local/bin/composer
 if ! { [ -f "$COMPOSER" ] && [ "$(sha256sum < "$COMPOSER")" = "$COMPOSER_SHA256  -" ]; }; then
   COMPOSER_TMP=$(mktemp "$COMPOSER.XXXXXX")
-  if ! curl -fsSL --retry 5 --retry-all-errors -o "$COMPOSER_TMP" "https://getcomposer.org/download/$COMPOSER_VERSION/composer.phar"; then
-    rm -f "$COMPOSER_TMP"; echo "Composer $COMPOSER_VERSION did not download." >&2; exit 1
-  fi
-  if [ "$(sha256sum < "$COMPOSER_TMP")" != "$COMPOSER_SHA256  -" ]; then
-    rm -f "$COMPOSER_TMP"; echo "Composer $COMPOSER_VERSION does not match its pinned SHA-256." >&2; exit 1
-  fi
-  chmod 755 "$COMPOSER_TMP"
-  mv -f "$COMPOSER_TMP" "$COMPOSER"
+  composer_fail() { rm -f "$COMPOSER_TMP"; echo "Composer $COMPOSER_VERSION $1" >&2; exit 1; }
+  curl -fsSL --retry 5 --retry-all-errors -o "$COMPOSER_TMP" "https://getcomposer.org/download/$COMPOSER_VERSION/composer.phar" \
+    || composer_fail 'did not download.'
+  [ "$(sha256sum < "$COMPOSER_TMP")" = "$COMPOSER_SHA256  -" ] || composer_fail 'does not match its pinned SHA-256.'
+  mv -fT "$COMPOSER_TMP" "$COMPOSER"
 fi
+chown root:root "$COMPOSER"
+chmod 755 "$COMPOSER"

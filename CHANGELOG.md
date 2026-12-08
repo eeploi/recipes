@@ -10,7 +10,7 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ### Changed
 
-- Step 1 installs Composer as a pinned release, 2.11.3 (`COMPOSER_VERSION`), from getcomposer.org, and checks it against its pinned SHA-256 (`COMPOSER_SHA256`) before it goes to `/usr/local/bin/composer`, in place of the latest installer run with `php`. Another Composer in its place is replaced; a download that fails or doesn't match stops the step with a message and leaves the Composer there as it was. Step 1's check needs that release, byte for byte.
+- Step 1 installs Composer as a pinned release, 2.11.3 (`COMPOSER_VERSION`), from getcomposer.org, and checks it against its pinned SHA-256 (`COMPOSER_SHA256`) before it goes to `/usr/local/bin/composer`, in place of the latest installer run with `php`. Another Composer in its place is replaced; a download that fails or doesn't match stops the step with a message and leaves the Composer there as it was. Composer is root's and 0755, also when the one there had the right bytes. Step 1's check needs that release, byte for byte, root's and 0755.
 
 ## 0.13.0
 

@@ -178,8 +178,8 @@ done < <(grep -rnE --include='*.sh' --include=release --include='*.yml' --includ
 # Step 1 and its check pin the same Composer: one SHA-256 of 64 hex digits, the same in both.
 for step in ubuntu-*/01-packages.sh; do
   pin=$(sed -n 's/^COMPOSER_SHA256=\([0-9a-f]\{64\}\)$/\1/p' "$step")
-  [ "$(grep -c . <<< "$pin")" = 1 ] || { bad "$step" "has no one COMPOSER_SHA256 of 64 hex digits"; continue; }
-  [ "$(grep -oE 'sha256sum < /usr/local/bin/composer\)" = .[0-9a-f]{64}' "${step%.sh}.check.sh")" = "sha256sum < /usr/local/bin/composer)\" = '$pin" ] \
+  [[ $pin =~ ^[0-9a-f]{64}$ ]] || { bad "$step" "has no one COMPOSER_SHA256 of 64 hex digits"; continue; }
+  grep -qF "sha256sum < /usr/local/bin/composer)\" = '$pin  -'" "${step%.sh}.check.sh" \
     || bad "${step%.sh}.check.sh" "does not check the Composer SHA-256 step 1 pins ($pin)"
 done
 
