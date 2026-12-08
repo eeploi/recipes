@@ -133,7 +133,7 @@ NPM_VERSION=11.21.3
 NPM_SHA256=ee5fc68e724c4bdba38db9d96d9c661d4e736e4be7001ae44d2fbbaa52159514
 NPM_TGZ=$(mktemp --suffix=.tgz)
 pinned_download "npm $NPM_VERSION" "https://registry.npmjs.org/npm/-/npm-$NPM_VERSION.tgz" "$NPM_SHA256" "$NPM_TGZ"
-npm install -g --offline --no-audit --no-fund "$NPM_TGZ" || { rm -f "$NPM_TGZ"; exit 1; }
+npm install -g --offline --no-audit --no-fund "$NPM_TGZ" || { rm -f "$NPM_TGZ"; echo "npm $NPM_VERSION did not install." >&2; exit 1; }
 rm -f "$NPM_TGZ"
 # The pinned npm takes over Ubuntu's builtin config: without globalignorefile, which npm warns about
 # on every run, and without the update notice, as eeploi pins npm. Written whole, so a run again

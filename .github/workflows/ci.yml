@@ -1282,9 +1282,9 @@ jobs:
             bash /root/check'
 
       # Composer, as the deploy user runs it: the release step 1 pins. Step 1's Composer block (from
-      # "# Composer:" to the chmod after its fi, with pinned_download), with a wrong SHA-256, stops with its message, leaves
-      # no temp file and the Composer there as it was. The check fails on a changed byte and on
-      # another owner or mode. The block puts the pinned release in place of another one and of
+      # "# Composer:" to the chmod after its fi, with pinned_download), with a wrong SHA-256, stops
+      # with its message, leaves no temp file and the Composer there as it was. The check fails on a
+      # changed byte and on another owner or mode. The block puts the pinned release in place of another one and of
       # none, makes it root's and 0755 again, and a second run leaves it the same.
       - name: server, Composer
         run: |
