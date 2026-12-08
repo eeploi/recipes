@@ -6,6 +6,10 @@ done
 for program in /usr/local/bin/composer /usr/local/bin/npm; do
   [ -x "$program" ] || { echo "$program is missing" >&2; exit 1; }
 done
+# Composer is the release step 1 pins, byte for byte (its COMPOSER_SHA256), root's and 0755.
+[ "$(sha256sum < /usr/local/bin/composer)" = '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec  -' ] \
+  || { echo 'Composer is not the pinned release' >&2; exit 1; }
+[ "$(stat -c %U:%G:%a /usr/local/bin/composer)" = root:root:755 ] || { echo 'Composer is not root'\''s and 0755' >&2; exit 1; }
 # The pinned npm's builtin config has no globalignorefile, and turns the update notice off, once.
 [ "$(grep -E '^[[:space:]]*(globalignorefile|update-notifier)[[:space:]]*=' /usr/local/lib/node_modules/npm/npmrc)" = 'update-notifier=false' ]
 # Another PHP than Ubuntu's own (8.5) comes from packages.sury.org: apt checks it with the key

@@ -1280,6 +1280,56 @@ jobs:
             cp /root/npmrc "$npmrc"
             bash /root/check'
 
+      # Composer, as the deploy user runs it: the release step 1 pins. Step 1's Composer block (from
+      # "# Composer:" to the chmod after its fi), with a wrong SHA-256, stops with its message, leaves
+      # no temp file and the Composer there as it was. The check fails on a changed byte and on
+      # another owner or mode. The block puts the pinned release in place of another one and of
+      # none, makes it root's and 0755 again, and a second run leaves it the same.
+      - name: server, Composer
+        run: |
+          pin=$(sed -n 's/^COMPOSER_VERSION=//p' ubuntu-26.04/01-packages.sh)
+          [[ $pin =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no one COMPOSER_VERSION in step 1: $pin"; exit 1; }
+          docker exec server runuser -u deploy -- env -i HOME=/home/deploy PATH=/usr/local/bin:/usr/bin:/bin PIN="$pin" bash -euc '
+            cd
+            out=$(composer --version --no-interaction 2>&1)
+            echo "$out"
+            [[ $out == "Composer version $PIN "* ]]'
+          docker exec server bash -euc '
+            composer=/usr/local/bin/composer
+            sed -n "/^# Composer: /,/^chmod 755 \"\$COMPOSER\"\$/p" ubuntu-26.04/01-packages.sh > /root/composer.sh
+            grep -q "^COMPOSER_SHA256=" /root/composer.sh
+            grep -qx "chmod 755 \"\$COMPOSER\"" /root/composer.sh
+            run() { bash -euo pipefail "$1"; }
+            bin/render.sh --check ubuntu-26.04/01-packages.sh > /root/check
+            bash /root/check
+            cp "$composer" /root/composer.phar
+            sed "s/^COMPOSER_SHA256=.*/COMPOSER_SHA256=$(printf "%064d" 0)/" /root/composer.sh > /root/composer-bad.sh
+            if out=$(run /root/composer-bad.sh 2>&1); then echo "$out"; echo "a wrong SHA-256 passed"; exit 1; fi
+            echo "$out"
+            grep -qxE "Composer [0-9.]+ does not match its pinned SHA-256[.]" <<< "$out"
+            cmp "$composer" /root/composer.phar
+            if compgen -G "$composer.*"; then echo "a temp file is left"; exit 1; fi
+            echo >> "$composer"
+            if bash /root/check > /dev/null 2>&1; then echo "check passed with another Composer"; exit 1; fi
+            run /root/composer.sh
+            cmp "$composer" /root/composer.phar
+            chown deploy "$composer"
+            if bash /root/check > /dev/null 2>&1; then echo "check passed with Composer owned by deploy"; exit 1; fi
+            chown root "$composer"; chmod 775 "$composer"
+            if bash /root/check > /dev/null 2>&1; then echo "check passed with Composer 0775"; exit 1; fi
+            chown deploy "$composer"; chmod 644 "$composer"
+            run /root/composer.sh
+            [ "$(stat -c %U:%G:%a "$composer")" = root:root:755 ]
+            cmp "$composer" /root/composer.phar
+            rm "$composer"
+            run /root/composer.sh
+            cmp "$composer" /root/composer.phar
+            [ "$(stat -c %U:%G:%a "$composer")" = root:root:755 ]
+            inode=$(stat -c %i "$composer")
+            run /root/composer.sh
+            [ "$(stat -c %i "$composer")" = "$inode" ]
+            bash /root/check'
+
       # With a PHP from packages.sury.org, step 1's check fails on another key, another source line,
       # no source, no key, and the Launchpad PPA's key or source back.
       - name: server, the PHP source check
