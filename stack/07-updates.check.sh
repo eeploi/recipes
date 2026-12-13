@@ -62,10 +62,11 @@ done
 grep -qxF 'CtrlAltDelBurstAction=none' /etc/systemd/system.conf.d/60-eeploi-ctrl-alt-del.conf \
   || { echo '60-eeploi-ctrl-alt-del.conf: not CtrlAltDelBurstAction=none' >&2; exit 1; }
 # No login notice with nothing left to do: cloud-init's for CVE-2026-122155 where step 0 locked
-# root's password, Vultr's box in /etc/motd.
+# root's password, Vultr's box alone in /etc/motd.
 if [ -e /etc/eeploi/root-locked ] && [ -e /etc/update-motd.d/93-cve-cloud-init ]; then
   echo "cloud-init's CVE-2026-122155 login notice is still there" >&2; exit 1
 fi
-if grep -qsF 'PLEASE NOTE' /etc/motd && grep -qsF 'Remove this message by editing /etc/motd' /etc/motd; then
+if grep -qsF 'PLEASE NOTE' /etc/motd && grep -qsF 'Remove this message by editing /etc/motd' /etc/motd \
+  && ! grep -qvE '^[*]|^[[:space:]]*$' /etc/motd; then
   echo "/etc/motd still holds the provider's cloud-init box" >&2; exit 1
 fi

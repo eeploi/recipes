@@ -15,8 +15,7 @@ until systemctl stop apt-daily.timer apt-daily-upgrade.timer; do
   [ "$APT_TRIES" -lt 12 ] || { echo "apt's timers could not be stopped after the updates" >&2; exit 1; }
   sleep 5
 done
-# The cloud-init update above may write a login notice with nothing left to do: step 7
-# (stack/07-updates.sh) removes it on a live server, and says why; this is for the first boot, as
-# that step runs before this one.
+# The update above may write cloud-init's CVE notice after stack/07-updates.sh ran: that step says
+# why it goes.
 [ ! -e /etc/eeploi/root-locked ] || rm -f /etc/update-motd.d/93-cve-cloud-init
 echo '# Written by the eeploi recipes once the first boot installed every update Ubuntu offered the server then.' > /etc/eeploi/updated
