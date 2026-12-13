@@ -3,6 +3,11 @@
 for program in nginx "php$PHP" "php-fpm$PHP" redis-server supervisord node ufw fail2ban-client minisign; do
   command -v "$program" >/dev/null || { echo "$program is missing" >&2; exit 1; }
 done
+# PHP loads gmp, soap and bz2, beside the extensions its programs above need.
+php_modules=$("php$PHP" -m)
+for module in gmp soap bz2; do
+  grep -qxF "$module" <<<"$php_modules" || { echo "PHP's $module extension is missing" >&2; exit 1; }
+done
 for program in /usr/local/bin/composer /usr/local/bin/npm; do
   [ -x "$program" ] || { echo "$program is missing" >&2; exit 1; }
 done
