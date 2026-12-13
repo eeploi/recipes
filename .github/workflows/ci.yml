@@ -999,16 +999,46 @@ jobs:
             mv /root/root-locked /etc/eeploi/root-locked'
 
       # The first boot's updates, as their check sees them: without the record step 7 writes once it
-      # installed them (/etc/eeploi/updated), the check fails.
-      - name: server, recipe-run without the update record
+      # installed them (/etc/eeploi/updated), the check fails. So it does with cloud-init's CVE login
+      # notice or Vultr's box in /etc/motd, and step 7 run again removes both; /etc/motd with other
+      # text, or with only one of the box's two lines, stays as it was, and so does no /etc/motd.
+      - name: server, recipe-run without the update record, and step 7's login notices
         run: |
           docker exec server bash -euc '
             run() { runuser -u deploy -- sudo -n /usr/local/sbin/eeploi-helper recipe-run 99.0.0 example 2>&1; }
+            fails() { if out=$(run); then echo "$out"; echo "recipe-run passed: $1"; exit 1; fi
+              grep -qxF "check failed first-boot/07-upgrade.check.sh" <<< "$out" || { echo "$out"; exit 1; }
+              [ -z "${2:-}" ] || grep -qxF "$2" <<< "$out" || { echo "$out"; echo "not the reason: $2"; exit 1; }; }
             [ "$(stat -c "%F %U:%G" /etc/eeploi/updated)" = "regular file root:root" ]
             mv /etc/eeploi/updated /root/updated
-            if out=$(run); then echo "$out"; echo "recipe-run passed without the update record"; exit 1; fi
-            grep -qxF "check failed first-boot/07-upgrade.check.sh" <<< "$out" || { echo "$out"; exit 1; }
-            mv /root/updated /etc/eeploi/updated'
+            fails "without the update record"
+            mv /root/updated /etc/eeploi/updated
+            [ ! -e /etc/motd ] || cp -a /etc/motd /root/motd.orig
+            bin/render.sh --step first-boot/07-upgrade.sh > /root/upgrade.sh
+            box() { printf "%s\n" "****PLEASE NOTE****" "* Please use cloud-init status *" "* Remove this message by editing /etc/motd *"; }
+            echo "cloud-init notice" > /etc/update-motd.d/93-cve-cloud-init
+            fails "with cloud-init'\''s CVE notice" "cloud-init'\''s CVE-2026-122155 login notice is still there"
+            rm /etc/update-motd.d/93-cve-cloud-init
+            box > /etc/motd
+            fails "with the box in /etc/motd" "/etc/motd still holds the provider'\''s cloud-init box"
+            echo "cloud-init notice" > /etc/update-motd.d/93-cve-cloud-init
+            bash /root/upgrade.sh
+            [ ! -e /etc/update-motd.d/93-cve-cloud-init ]
+            [ -f /etc/motd ]
+            [ ! -s /etc/motd ]
+            echo "Welcome to shop.example" > /etc/motd
+            bash /root/upgrade.sh
+            [ "$(cat /etc/motd)" = "Welcome to shop.example" ]
+            box | grep -v "Remove this message" > /etc/motd
+            cp /etc/motd /root/motd
+            bash /root/upgrade.sh
+            cmp /etc/motd /root/motd
+            rm /etc/motd /root/motd
+            bash /root/upgrade.sh
+            [ ! -e /etc/motd ]
+            [ ! -e /root/motd.orig ] || mv /root/motd.orig /etc/motd
+            out=$(run) || { echo "$out"; exit 1; }
+            [ "$(tail -n 1 <<< "$out")" = "result ok" ]'
 
       # Step 4 runs again and changes nothing (and leaves the package's moduli file as it is), and its
       # check passes. Then the check fails on each setting turned back in a drop-in that sorts
