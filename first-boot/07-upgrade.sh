@@ -15,14 +15,8 @@ until systemctl stop apt-daily.timer apt-daily-upgrade.timer; do
   [ "$APT_TRIES" -lt 12 ] || { echo "apt's timers could not be stopped after the updates" >&2; exit 1; }
   sleep 5
 done
-# Two login notices with nothing left to do. cloud-init's fix for CVE-2026-122155, installed above
-# over an affected version, asks to check the provider's data (DigitalOcean's admin_pass, Vultr's
-# startup-script): root's password is locked (step 0), and the user data holds no secret. Vultr's
-# image has a static box saying cloud-init may still be running, shown at every login: /etc/motd is
-# emptied only when it holds that box. Any other notice stays. The first can go once both images
-# ship cloud-init 26.2-0ubuntu1~26.04.3 or newer.
-rm -f /etc/update-motd.d/93-cve-cloud-init
-if grep -qsF 'PLEASE NOTE' /etc/motd && grep -qsF 'Remove this message by editing /etc/motd' /etc/motd; then
-  : > /etc/motd
-fi
+# The cloud-init update above may write a login notice with nothing left to do: step 7
+# (stack/07-updates.sh) removes it on a live server, and says why; this is for the first boot, as
+# that step runs before this one.
+[ ! -e /etc/eeploi/root-locked ] || rm -f /etc/update-motd.d/93-cve-cloud-init
 echo '# Written by the eeploi recipes once the first boot installed every update Ubuntu offered the server then.' > /etc/eeploi/updated

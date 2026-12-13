@@ -1,5 +1,5 @@
 # 7. Security updates only (and sury.org's PHP), services restarted after one, SCTP, RDS and TIPC
-# blocked, no ICMP redirects, martians logged, BBR, no restart by Ctrl+Alt+Del
+# blocked, no ICMP redirects, martians logged, BBR, no restart by Ctrl+Alt+Del, two login notices gone
 STEP='7. Updates and kernel hardening'
 # apt.conf lists add up: #clear empties Ubuntu's list of origins (50unattended-upgrades, which has the
 # release pocket in it too) and any origin pattern, so security updates only is what is set: Ubuntu's
@@ -87,3 +87,15 @@ systemctl mask --quiet ctrl-alt-del.target
 mkdir -p /etc/systemd/system.conf.d
 printf '[Manager]\nCtrlAltDelBurstAction=none\n' > /etc/systemd/system.conf.d/60-eeploi-ctrl-alt-del.conf
 [ "$(systemctl show -p CtrlAltDelBurstAction --value)" = none ] || systemctl daemon-reexec
+# Two login notices with nothing left to do. cloud-init's fix for CVE-2026-122155, installed over an
+# affected version, asks to check the provider's data (DigitalOcean's admin_pass, Vultr's
+# startup-script): only where step 0 locked root's password (/etc/eeploi/root-locked), so the
+# provider's password opens nothing; the user data holds no secret. first-boot/07-upgrade.sh
+# removes it too, after its update. Vultr's image has a static box saying cloud-init may still be
+# running, shown at every login: /etc/motd is emptied only when it holds that box. Any other notice
+# stays. The first can go once DigitalOcean's and Vultr's images ship cloud-init
+# 26.2-0ubuntu1~26.04.3 or newer.
+[ ! -e /etc/eeploi/root-locked ] || rm -f /etc/update-motd.d/93-cve-cloud-init
+if grep -qsF 'PLEASE NOTE' /etc/motd && grep -qsF 'Remove this message by editing /etc/motd' /etc/motd; then
+  : > /etc/motd
+fi
