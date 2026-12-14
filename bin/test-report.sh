@@ -3,7 +3,10 @@
 # second and a short cap: taken at once, taken after failures, refused at once, refused after
 # failures, a redirect, the cap with eeploi down and with no connection at all. The URL's token
 # never shows in the output. Then step 11 itself, with a fake ip: over IPv4, with the server's
-# IPv6, and without one. For CI.
+# IPv6, and without one. Then the step reports (step_report() in first-boot/start.sh): every step's
+# STEP in the order a first boot sets them sends the six groups, each once, in order; with a fake
+# eeploi that hangs on them, and with none at all, step_report returns at once and prints nothing,
+# and a report after it still gets its retries. For CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,13 +15,23 @@ server=''
 trap '[ -z "$server" ] || kill "$server" 2> /dev/null; rm -rf "$tmp"' EXIT
 
 # The fake eeploi answers each POST with the next code in $tmp/codes, then with the last one, and
-# writes each request body to $tmp/bodies.
+# writes each request body to $tmp/bodies. A step report (a path with /steps/) it writes to
+# $tmp/steps and answers 204, after 30 seconds while $tmp/hang is there.
 cat > "$tmp/server.py" <<'PY'
-import http.server, sys
+import http.server, os, sys, time
 codes_file, bodies_file, port_file = sys.argv[1:4]
+tmp = os.path.dirname(codes_file)
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        if '/steps/' in self.path:
+            with open(os.path.join(tmp, 'steps'), 'a') as f:
+                f.write(self.path + '\n')
+            if os.path.exists(os.path.join(tmp, 'hang')):
+                time.sleep(30)
+            self.send_response(204)
+            self.end_headers()
+            return
         with open(bodies_file, 'ab') as f:
             f.write(body + b'\n')
         with open(codes_file) as f:
@@ -31,7 +44,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
     def log_message(self, *args):
         pass
-server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 with open(port_file, 'w') as f:
     f.write(str(server.server_port))
 server.serve_forever()
@@ -47,7 +60,13 @@ port=$(cat "$tmp/port")
 rendered=$(bin/render.sh)
 report=$(sed -n '/^report() {$/,/^}$/p' <<< "$rendered")
 step=$(sed -n "/^STEP='11\. Report'$/,/^$/{s|/etc/ssh/|$tmp/ssh/|g;p;}" <<< "$rendered")
-if [ -z "$report" ] || [ -z "$step" ]; then echo 'report() or step 11 is not in the render'; exit 1; fi
+# step_report() with the list of groups above it, and every STEP= of a first boot, in order.
+step_report=$(sed -n "/^IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true$/,/^}$/p" <<< "$rendered")
+step_lines=$(grep -E '^STEP=' <<< "$rendered")
+if [ -z "$report" ] || [ -z "$step" ] || ! grep -q '^step_report() {$' <<< "$step_report"; then
+  echo 'report(), step 11 or step_report() is not in the render'
+  exit 1
+fi
 mkdir "$tmp/ssh" "$tmp/bin"
 echo 'ssh-ed25519 AAAA' > "$tmp/ssh/ssh_host_ed25519_key.pub"
 # A fake ip that prints $tmp/ip-out, and a curl that writes its arguments to $tmp/curl-args.
@@ -141,10 +160,85 @@ step_ 'step 11, only addresses not to send' 'host_keys=ssh-ed25519+AAAA' <<'IP'
 2: eth0    inet6 fdaa::1/64 scope global \       valid_lft forever preferred_lft forever
 IP
 step_ 'step 11, without an IPv6' 'host_keys=ssh-ed25519+AAAA' < /dev/null
+# steps_ NAME CODES SCRIPT: runs SCRIPT after report() and step_report(), with a URL without a
+# query, as eeploi's, while the fake eeploi answers CODES, and shows its output. Captured, so a
+# report left running with the output open holds it up. Sets rc to its exit and secs to its time.
+steps_() {
+  local start=$SECONDS
+  echo "$2" > "$tmp/codes"
+  : > "$tmp/bodies"
+  : > "$tmp/steps"
+  rm -f "$tmp/step-reported"
+  out=$(PATH="$tmp/bin:$PATH" T=$tmp bash -c "
+    set -euo pipefail
+    REPORT_URL='http://127.0.0.1:$port/report/secret-token'
+    REPORT_FROM=\$(date +%s) REPORT_EVERY=1 REPORT_FOR=30
+    STEP_REPORTED='$tmp/step-reported'
+    $report
+    $step_report
+    $3
+  " 2>&1) && rc=0 || rc=$?
+  secs=$((SECONDS - start))
+  printf '%s\n' "$out" > "$tmp/out"
+  [ -z "$out" ] || sed 's/^/  /' "$tmp/out"
+  ! grep -q secret "$tmp/out" || { echo "$1: the token is in the output"; fail=1; return 1; }
+}
+# got_steps GROUP...: the fake eeploi got a step report for each GROUP, in order, and no other,
+# within 3 seconds.
+got_steps() {
+  local want
+  want=$(printf '/report/secret-token/steps/%s\n' "$@")
+  for _ in $(seq 30); do [ "$(cat "$tmp/steps")" != "$want" ] || return 0; sleep 0.1; done
+  echo "  got: $(tr '\n' ' ' < "$tmp/steps")"
+  return 1
+}
+
+# Every STEP of a first boot in order, each waiting for its report: the six, each once.
+steps_ 'step reports, in order' 200 "${step_lines//$'\n'/$'; step_report; wait\n'}; step_report; wait" || true
+if [ "$rc" -ne 0 ] || [ -n "$out" ]; then
+  echo "step reports, in order: exit $rc, or output"
+  fail=1
+elif ! got_steps helper packages users ssh-firewall updates web-server; then
+  echo 'step reports, in order: not the six groups, each once, in order'
+  fail=1
+else
+  echo 'step reports, in order: ok'
+fi
+
+# A fake eeploi that takes each step report and hangs: two groups, then a report that eeploi takes
+# on its second try. Only the report's two tries print, in about a second.
+touch "$tmp/hang"
+steps_ 'step reports, eeploi hangs' '503 200' "STEP='0. Values'; step_report
+  STEP='1. Packages'; step_report
+  report --data-urlencode 'host_keys=ssh-ed25519 AAAA'" || true
+if [ "$rc" -ne 0 ] || [ "$secs" -gt 3 ]; then
+  echo "step reports, eeploi hangs: exit $rc after $secs seconds, not 0 within 3"
+  fail=1
+elif [ "$(grep -c '^Report: try ' <<< "$out")" -ne 2 ] || [ "$(grep -c . <<< "$out")" -ne 2 ]; then
+  echo 'step reports, eeploi hangs: not just the two tries of the report in the output'
+  fail=1
+elif [ "$(grep -cx 'host_keys=ssh-ed25519+AAAA' "$tmp/bodies")" -ne 2 ] || ! got_steps helper packages; then
+  echo 'step reports, eeploi hangs: eeploi did not get both step reports and both tries'
+  fail=1
+else
+  echo 'step reports, eeploi hangs: ok'
+fi
+rm -f "$tmp/hang"
+
 # A port nothing listens on: the fake eeploi's, once it is stopped.
 kill "$server"
 wait "$server" 2> /dev/null || true
 server=''
 case_ 'no connection, the cap' 200 4 1 3 5 0
+steps_ 'step reports, no connection' 200 "STEP='0. Values'; step_report; STEP='1. Packages'; step_report" || true
+if [ "$rc" -ne 0 ] || [ "$secs" -gt 1 ] || [ -n "$out" ]; then
+  echo "step reports, no connection: exit $rc after $secs seconds, or output"
+  fail=1
+elif [ "$(cat "$tmp/step-reported")" != $'helper\npackages' ]; then
+  echo 'step reports, no connection: not both groups marked sent'
+  fail=1
+else
+  echo 'step reports, no connection: ok'
+fi
 
 exit "$fail"

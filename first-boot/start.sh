@@ -80,12 +80,52 @@ report() {
     sleep "$REPORT_EVERY"
   done
 }
+# D-34: eeploi shows how far a first boot got. Each group of steps reports its name as its first step
+# starts, once a server (a line in STEP_REPORTED a group): POST to the report URL with /steps/<group>
+# appended, no body. One try in the background, for 5 seconds at most, its output nowhere; one that
+# fails or gets no answer is skipped, and the first boot never waits for it or tries it again.
+# Each step's group, by its STEP. Every step but the final report has one; the six names, in this
+# order, are eeploi's (bin/check-layout.sh).
+STEP_REPORTED=/run/eeploi-first-boot-steps
+IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true
+helper 0. Lock root password
+helper 0. Values
+helper 0. apt retries
+helper 0. cloud-init after AppArmor
+helper 0. Stop apt's timers
+helper 0. Clean baseline
+helper 0. Swap
+helper 0. Helper
+packages 1. Packages
+users 2. Deploy user
+users 3. Sudo for the deploy user
+users 4. Admin user
+ssh-firewall 4. SSH
+ssh-firewall 5. Firewall
+ssh-firewall 6. fail2ban for SSH on the custom port
+ssh-firewall 6. fail2ban: eeploi's addresses
+updates 7. Updates and kernel hardening
+updates 7. Install updates
+web-server 8. nginx: real visitor IPs
+web-server 8. nginx
+web-server 9. Logs
+web-server 10. Start everything
+GROUPS
+step_report() {
+  local group name
+  while read -r group name; do [ "$name" != "$STEP" ] || break; done <<< "$STEP_GROUPS"
+  [ "$name" = "$STEP" ] || return 0
+  ! grep -qsxF "$group" "$STEP_REPORTED" || return 0
+  echo "$group" >> "$STEP_REPORTED"
+  curl -s -o /dev/null --max-time 5 --data '' "$REPORT_URL/steps/$group" < /dev/null > /dev/null 2>&1 &
+}
 STEP='Start'
 SEEN=''
 OUTPUT=$(mktemp)
 exec > >(tee -a "$OUTPUT") 2> >(tee -a "$OUTPUT" >&2)
-# Each step starts with an empty output file, so the line reported is the failing step's own.
-trap '[ "$STEP" = "$SEEN" ] || { SEEN=$STEP; : > "$OUTPUT"; }' DEBUG
+# Each step starts with an empty output file, so the line reported is the failing step's own, and
+# sends its group's report.
+trap '[ "$STEP" = "$SEEN" ] || { SEEN=$STEP; : > "$OUTPUT"; step_report || true; }' DEBUG
 # Once a server: a failure a step of the release reported, the user data doesn't report again.
 report_failure() {
   local line

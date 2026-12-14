@@ -311,3 +311,15 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - The steps read their values from a file the user data wrote, as data, checked by `first-boot/start.sh` and again by each step.
   - The report window counts from that file's time.
 - **Where:** `ubuntu-26.04/bootstrap`, `first-boot/values.sh`, `first-boot/start.sh`, `first-boot/run.sh`, `first-boot/00-helper.sh`, `bin/render.sh`
+
+## D-34: A step report never holds up the first boot
+
+- **Kind:** decision
+- **Decided:** 2026-12-14
+- **What:** a first boot tells eeploi how far it got: each group of steps sends its name once, as its first step starts. A step report is a `POST` to the report URL with `/steps/<group>` appended, without a body. There are six groups, in this order: `helper`, `packages`, `users`, `ssh-firewall`, `updates`, `web-server`. They are the contract with eeploi. A new, renamed or renumbered step joins one of them, and the names stay. The final report has no group. `first-boot/start.sh` lists each step's group by its `STEP`, and its DEBUG trap sends the report when `STEP` changes to a group's first step. That covers the user data's steps and, since `first-boot/start.sh` runs in front of each of them, the release's too. A marker in `/run` holds the groups sent.
+- **Why:** between the start and the final report a first boot takes minutes, and eeploi had no sign of progress. The list lives in `first-boot/start.sh`, not in the steps, so no step changes and a live server runs no step again for it. The helper needs no change.
+- **Accepted:**
+  - Each report gets one try, in the background, for 5 seconds at most, and prints nothing. A report that fails or gets no answer is lost, and eeploi shows less progress. The failure report and the final report keep their retries.
+  - Step 4's admin user (`users`) runs after SSH (`ssh-firewall`). By then `users` was already sent, so the order holds, but `ssh-firewall` doesn't mean every step of `users` is done.
+  - A step whose `STEP` changes needs a matching line in the list. `bin/check-layout.sh` fails otherwise.
+- **Where:** `first-boot/start.sh`, `bin/check-layout.sh`
