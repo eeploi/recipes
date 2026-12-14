@@ -93,16 +93,18 @@ grep -qxF "(umask 077 && printf '%s' '{values}' | base64 -d > /etc/eeploi/first-
 # D-34: every step but the final report has one group in first-boot/start.sh (STEP_GROUPS), by its
 # STEP, and each line there is a step's. In the order a first boot runs them (the user data, the
 # release at its call, then the rest of the user data), the groups run one after the other, each
-# in one run of steps, exactly as GROUP_NAMES.
+# in one run of steps, exactly as GROUP_NAMES; counted from first-boot/start.sh, which sends them (a
+# step before it is in the first group).
 GROUP_NAMES='helper packages users ssh-firewall updates web-server'
 NO_GROUP='first-boot/11-report.sh'
 step_groups=$(sed -n "/^IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true\$/,/^GROUPS\$/p" first-boot/start.sh | sed '1d;$d')
 [ -n "$step_groups" ] || bad first-boot/start.sh "has no STEP_GROUPS"
 step_names=$'\n'
 for steps in ubuntu-*/steps; do
-  runs='' last=''
+  runs='' last='' sends=0
   # shellcheck disable=SC2094 # bad() only prints
   while IFS= read -r file; do
+    [ "$file" != first-boot/start.sh ] || sends=1
     if ! [[ $file =~ /[0-9][0-9]-[^/]*\.sh$ ]] || [ ! -f "$file" ]; then continue; fi
     name=$(sed -n "s/^STEP=\(['\"]\)\(.*\)\1\$/\2/p" "$file" | head -n 1)
     step_names+="$name"$'\n'
@@ -112,6 +114,10 @@ for steps in ubuntu-*/steps; do
       *" $file "*) [ "$n" -eq 0 ] || bad "$file" "is the final report, and has a group"; continue ;;
     esac
     [ "$n" -eq 1 ] || { bad "$file" "has no one group in first-boot/start.sh (STEP_GROUPS, by STEP='$name')"; continue; }
+    if [ "$sends" -eq 0 ]; then
+      [ "$group" = "${GROUP_NAMES%% *}" ] || bad "$file" "runs before first-boot/start.sh, so its group is ${GROUP_NAMES%% *}, not $group"
+      continue
+    fi
     [ "$group" = "$last" ] || runs+=" $group"
     last=$group
   done < <(bootstrap=${steps%/steps}/bootstrap

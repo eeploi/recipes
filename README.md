@@ -34,7 +34,7 @@ Two lists, each in the order its files run:
 
 Each step sets `STEP` to its number and name, so a failure reports the step it failed in.
 
-Each step but step 11 also belongs to one of six groups, in this order: `helper` (step 0), `packages` (step 1), `users` (steps 2 and 3), `ssh-firewall` (SSH, the admin user, steps 5 and 6), `updates` (step 7) and `web-server` (steps 8 to 10). `first-boot/start.sh` lists the group of each step by its `STEP`. At a first boot, each group's first step sends its name to eeploi as it starts, once (`POST` to the report URL with `/steps/<group>` appended, no body). It gets one try, in the background, for 5 seconds at most, and the first boot never waits for it (D-34).
+Each step but step 11 also belongs to one of six groups, in this order: `helper` (step 0), `packages` (step 1), `users` (steps 2 and 3), `ssh-firewall` (SSH, the admin user, steps 5 and 6), `updates` (step 7) and `web-server` (steps 8 to 10). `first-boot/start.sh` lists the group of each step by its `STEP`. At a first boot, each group's first step sends its name to eeploi as it starts (`helper` as soon as the user data has read the values), once (`POST` to the report URL with `/steps/<group>` appended, no body). It gets one try, in the background, for 5 seconds at most, and the first boot never waits for it (D-34).
 
 | Step | File | Does |
 |---|---|---|

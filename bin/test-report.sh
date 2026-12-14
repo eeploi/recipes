@@ -60,9 +60,10 @@ port=$(cat "$tmp/port")
 rendered=$(bin/render.sh)
 report=$(sed -n '/^report() {$/,/^}$/p' <<< "$rendered")
 step=$(sed -n "/^STEP='11\. Report'$/,/^$/{s|/etc/ssh/|$tmp/ssh/|g;p;}" <<< "$rendered")
-# step_report() with the list of groups above it, and every STEP= of a first boot, in order.
+# step_report() with the list of groups above it, and every STEP= of a first boot from
+# first-boot/start.sh on, which sends them, in order.
 step_report=$(sed -n "/^IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true$/,/^}$/p" <<< "$rendered")
-step_lines=$(grep -E '^STEP=' <<< "$rendered")
+step_lines=$(sed -n "/^STEP='Start'$/,\$p" <<< "$rendered" | grep -E '^STEP=')
 if [ -z "$report" ] || [ -z "$step" ] || ! grep -q '^step_report() {$' <<< "$step_report"; then
   echo 'report(), step 11 or step_report() is not in the render'
   exit 1
@@ -198,11 +199,10 @@ else
   echo 'step reports, in order: ok'
 fi
 
-# A fake eeploi that takes each step report and hangs: two groups, then a report that eeploi takes
-# on its second try. Only the report's two tries print, in about a second.
+# A fake eeploi that takes each step report and hangs: a group, then a report that eeploi takes on
+# its second try. Only the report's two tries print, in about a second.
 touch "$tmp/hang"
 steps_ 'step reports, eeploi hangs' '503 200' "STEP='0. Values'; step_report
-  STEP='1. Packages'; step_report
   report --data-urlencode 'host_keys=ssh-ed25519 AAAA'" || true
 if [ "$rc" -ne 0 ] || [ "$secs" -gt 3 ]; then
   echo "step reports, eeploi hangs: exit $rc after $secs seconds, not 0 within 3"
@@ -210,8 +210,8 @@ if [ "$rc" -ne 0 ] || [ "$secs" -gt 3 ]; then
 elif [ "$(grep -c '^Report: try ' <<< "$out")" -ne 2 ] || [ "$(grep -c . <<< "$out")" -ne 2 ]; then
   echo 'step reports, eeploi hangs: not just the two tries of the report in the output'
   fail=1
-elif [ "$(grep -cx 'host_keys=ssh-ed25519+AAAA' "$tmp/bodies")" -ne 2 ] || ! got_steps helper packages; then
-  echo 'step reports, eeploi hangs: eeploi did not get both step reports and both tries'
+elif [ "$(grep -cx 'host_keys=ssh-ed25519+AAAA' "$tmp/bodies")" -ne 2 ] || ! got_steps helper; then
+  echo 'step reports, eeploi hangs: eeploi did not get the step report and both tries'
   fail=1
 else
   echo 'step reports, eeploi hangs: ok'
