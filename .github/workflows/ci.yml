@@ -265,12 +265,12 @@ jobs:
           sed -i 's/^web-server 9. Logs$/logs 9. Logs/' first-boot/start.sh
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a group eeploi does not know'; exit 1; fi
           echo "$out"
-          grep -qxF 'first-boot/start.sh: 9. Logs: logs is no group (helper packages users ssh-firewall updates web-server)' <<< "$out"
+          grep -qxF 'ubuntu-26.04/steps: runs the groups as: helper packages users ssh-firewall updates web-server logs web-server; not one after the other as: helper packages users ssh-firewall updates web-server' <<< "$out"
           git checkout -q first-boot/start.sh
           sed -i 's/^users 2. Deploy user$/ssh-firewall 2. Deploy user/' first-boot/start.sh
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed the groups out of order'; exit 1; fi
           echo "$out"
-          grep -qxF 'stack/02-deploy-user.sh: is in group ssh-firewall, out of order: the groups run one after the other as in GROUP_NAMES' <<< "$out"
+          grep -qxF 'ubuntu-26.04/steps: runs the groups as: helper packages ssh-firewall users ssh-firewall updates web-server; not one after the other as: helper packages users ssh-firewall updates web-server' <<< "$out"
           git checkout -q first-boot/start.sh
           echo 'generic without first-boot/00-helper.sh' >> providers
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a provider without a step of the user data'; exit 1; fi

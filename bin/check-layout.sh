@@ -91,43 +91,35 @@ grep -qxF "(umask 077 && printf '%s' '{values}' | base64 -d > /etc/eeploi/first-
   || bad first-boot/values.sh "does not write {values} as one base64 string in single quotes"
 
 # D-34: every step but the final report has one group in first-boot/start.sh (STEP_GROUPS), by its
-# STEP, one of the six eeploi knows, and each line there is a step's. In the order a first boot runs
-# them (the user data, the release at its call, then the rest of the user data), the groups come
-# one after the other as in GROUP_NAMES, each in one run of steps, and all six come.
+# STEP, and each line there is a step's. In the order a first boot runs them (the user data, the
+# release at its call, then the rest of the user data), the groups run one after the other, each
+# in one run of steps, exactly as GROUP_NAMES.
 GROUP_NAMES='helper packages users ssh-firewall updates web-server'
 NO_GROUP='first-boot/11-report.sh'
 step_groups=$(sed -n "/^IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true\$/,/^GROUPS\$/p" first-boot/start.sh | sed '1d;$d')
 [ -n "$step_groups" ] || bad first-boot/start.sh "has no STEP_GROUPS"
-step_names=''
-while read -r group name; do
-  case " $GROUP_NAMES " in *" $group "*) ;; *) bad first-boot/start.sh "$name: $group is no group ($GROUP_NAMES)" ;; esac
-done <<< "$step_groups"
+step_names=$'\n'
 for steps in ubuntu-*/steps; do
-  next=0
+  runs='' last=''
   # shellcheck disable=SC2094 # bad() only prints
   while IFS= read -r file; do
     if ! [[ $file =~ /[0-9][0-9]-[^/]*\.sh$ ]] || [ ! -f "$file" ]; then continue; fi
     name=$(sed -n "s/^STEP=\(['\"]\)\(.*\)\1\$/\2/p" "$file" | head -n 1)
     step_names+="$name"$'\n'
-    groups=$(while read -r group step; do [ "$step" != "$name" ] || echo "$group"; done <<< "$step_groups")
-    if [ "$file" = "$NO_GROUP" ]; then
-      [ -z "$groups" ] || bad "$file" "is the final report, and has a group"
-      continue
-    fi
-    [ "$(grep -c . <<< "$groups")" = 1 ] || { bad "$file" "has no one group in first-boot/start.sh (STEP_GROUPS, by STEP='$name')"; continue; }
-    i=0
-    for group in $GROUP_NAMES; do [ "$group" != "$groups" ] || break; i=$((i + 1)); done
-    if [ "$i" -eq "$next" ]; then
-      next=$((next + 1))
-    elif [ "$i" -ne $((next - 1)) ]; then
-      bad "$file" "is in group $groups, out of order: the groups run one after the other as in GROUP_NAMES"
-    fi
+    group='' n=0
+    while read -r g step; do [ "$step" != "$name" ] || { group=$g; n=$((n + 1)); }; done <<< "$step_groups"
+    case " $NO_GROUP " in
+      *" $file "*) [ "$n" -eq 0 ] || bad "$file" "is the final report, and has a group"; continue ;;
+    esac
+    [ "$n" -eq 1 ] || { bad "$file" "has no one group in first-boot/start.sh (STEP_GROUPS, by STEP='$name')"; continue; }
+    [ "$group" = "$last" ] || runs+=" $group"
+    last=$group
   done < <(bootstrap=${steps%/steps}/bootstrap
     { sed '/^first-boot\/run\.sh$/q' "$bootstrap"; cat "$steps"; sed '1,/^first-boot\/run\.sh$/d' "$bootstrap"; } | grep -vE '^(#|$)')
-  [ "$next" -eq "$(wc -w <<< "$GROUP_NAMES")" ] || bad "$steps" "does not run all six groups ($GROUP_NAMES)"
+  [ "${runs# }" = "$GROUP_NAMES" ] || bad "$steps" "runs the groups as: ${runs# }; not one after the other as: $GROUP_NAMES"
 done
 while read -r group name; do
-  grep -qxF -- "$name" <<< "$step_names" || bad first-boot/start.sh "STEP_GROUPS: $name is no step's STEP"
+  case "$step_names" in *$'\n'"$name"$'\n'*) ;; *) bad first-boot/start.sh "STEP_GROUPS: $name is no step's STEP" ;; esac
 done <<< "$step_groups"
 
 # Each line in providers: a name, then the steps of the release it leaves out, if any.

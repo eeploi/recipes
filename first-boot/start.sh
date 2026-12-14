@@ -113,7 +113,7 @@ step_report() {
   [ "$name" = "$STEP" ] || return 0
   ! grep -qsxF "$group" "$STEP_REPORTED" || return 0
   echo "$group" >> "$STEP_REPORTED"
-  curl -s -o /dev/null --max-time 5 --data '' "$REPORT_URL/steps/$group" < /dev/null > /dev/null 2>&1 &
+  curl --max-time 5 --data '' "$REPORT_URL/steps/$group" < /dev/null > /dev/null 2>&1 &
 }
 STEP='Start'
 SEEN=''

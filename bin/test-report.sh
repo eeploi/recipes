@@ -82,19 +82,27 @@ SH
 chmod +x "$tmp/bin/ip" "$tmp/bin/curl"
 
 fail=0
-# run_ NAME CODES SCRIPT: runs SCRIPT after report(), while the fake eeploi answers CODES, and
-# shows its output. Sets rc to its exit; fails when the token is in the output.
+# run_ NAME CODES SCRIPT: runs SCRIPT after report() and step_report(), with the report URL $url,
+# while the fake eeploi answers CODES, and shows its output. Captured, so a report left running with
+# the output open holds it up. Sets rc to its exit and secs to its time; fails when the token is in
+# the output.
+url="http://127.0.0.1:$port/report/secret-token?signature=secret-signature"
 run_() {
+  local start=$SECONDS
   echo "$2" > "$tmp/codes"
   : > "$tmp/bodies"
-  PATH="$tmp/bin:$PATH" T=$tmp bash -c "
+  out=$(PATH="$tmp/bin:$PATH" T=$tmp bash -c "
     set -euo pipefail
-    REPORT_URL='http://127.0.0.1:$port/report/secret-token?signature=secret-signature'
+    REPORT_URL='$url'
     REPORT_FROM=\$(date +%s)
+    STEP_REPORTED='$tmp/step-reported'
     $report
+    $step_report
     $3
-  " > "$tmp/out" 2>&1 && rc=0 || rc=$?
-  sed 's/^/  /' "$tmp/out"
+  " 2>&1) && rc=0 || rc=$?
+  secs=$((SECONDS - start))
+  printf '%s\n' "$out" > "$tmp/out"
+  [ -z "$out" ] || sed 's/^/  /' "$tmp/out"
   ! grep -q secret "$tmp/out" || { echo "$1: the token is in the output"; fail=1; return 1; }
 }
 
@@ -160,28 +168,13 @@ step_ 'step 11, only addresses not to send' 'host_keys=ssh-ed25519+AAAA' <<'IP'
 2: eth0    inet6 fdaa::1/64 scope global \       valid_lft forever preferred_lft forever
 IP
 step_ 'step 11, without an IPv6' 'host_keys=ssh-ed25519+AAAA' < /dev/null
-# steps_ NAME CODES SCRIPT: runs SCRIPT after report() and step_report(), with a URL without a
-# query, as eeploi's, while the fake eeploi answers CODES, and shows its output. Captured, so a
-# report left running with the output open holds it up. Sets rc to its exit and secs to its time.
+# steps_ NAME CODES SCRIPT: run_ for the step reports, with a URL without a query, as eeploi's, a
+# try every second, and no step reported yet.
 steps_() {
-  local start=$SECONDS
-  echo "$2" > "$tmp/codes"
-  : > "$tmp/bodies"
   : > "$tmp/steps"
   rm -f "$tmp/step-reported"
-  out=$(PATH="$tmp/bin:$PATH" T=$tmp bash -c "
-    set -euo pipefail
-    REPORT_URL='http://127.0.0.1:$port/report/secret-token'
-    REPORT_FROM=\$(date +%s) REPORT_EVERY=1 REPORT_FOR=30
-    STEP_REPORTED='$tmp/step-reported'
-    $report
-    $step_report
-    $3
-  " 2>&1) && rc=0 || rc=$?
-  secs=$((SECONDS - start))
-  printf '%s\n' "$out" > "$tmp/out"
-  [ -z "$out" ] || sed 's/^/  /' "$tmp/out"
-  ! grep -q secret "$tmp/out" || { echo "$1: the token is in the output"; fail=1; return 1; }
+  url="http://127.0.0.1:$port/report/secret-token" run_ "$1" "$2" "REPORT_EVERY=1 REPORT_FOR=30
+    $3"
 }
 # got_steps GROUP...: the fake eeploi got a step report for each GROUP, in order, and no other,
 # within 3 seconds.
