@@ -445,6 +445,7 @@ jobs:
             mkdir -p /etc/eeploi
             [ ! -e /etc/motd ] || cp -a /etc/motd /tmp/motd-image
             box() { printf "%s\n" "****PLEASE NOTE****" "* Please use cloud-init status *" "* Remove this message by editing /etc/motd *"; }
+            kept() { cp /etc/motd /tmp/motd-kept; bash /tmp/step-07; cmp /etc/motd /tmp/motd-kept; }
             echo "cloud-init notice" > /etc/update-motd.d/93-cve-cloud-init
             bash /tmp/check-07
             bash /tmp/step-07
@@ -460,17 +461,12 @@ jobs:
             [ ! -s /etc/motd ]
             bash /tmp/check-07
             echo "Welcome to shop.example" > /etc/motd
-            bash /tmp/step-07
-            [ "$(cat /etc/motd)" = "Welcome to shop.example" ]
+            kept
             { box; echo; echo "Maintenance on Sundays"; } > /etc/motd
-            cp /etc/motd /tmp/motd-own
-            bash /tmp/step-07
-            cmp /etc/motd /tmp/motd-own
+            kept
             bash /tmp/check-07
             box | grep -v "Remove this message" > /etc/motd
-            cp /etc/motd /tmp/motd-partial
-            bash /tmp/step-07
-            cmp /etc/motd /tmp/motd-partial
+            kept
             rm /etc/motd /etc/eeploi/root-locked
             bash /tmp/step-07
             [ ! -e /etc/motd ]
