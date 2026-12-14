@@ -6,6 +6,12 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.16.1
+
+### Fixed
+
+- A step report goes over IPv4 (`curl -4`), as the final report does, so every report of a first boot comes from the same address. On a server with IPv6 too, a step report could go over IPv6, and a receiver that checks the server's address would refuse it (D-34).
+
 ## 0.16.0
 
 ### Added

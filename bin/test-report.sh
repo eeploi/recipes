@@ -222,6 +222,14 @@ else
   echo 'step reports, one try: ok'
 fi
 
+# A step report goes over IPv4, as the final report: curl with -4.
+if ! grep -qx -- -4 "$tmp/step-curl-args"; then
+  echo "step reports, over IPv4: curl's arguments: $(tr '\n' ' ' < "$tmp/step-curl-args")"
+  fail=1
+else
+  echo 'step reports, over IPv4: ok'
+fi
+
 # A report URL with a query or a fragment, and an empty STEP: no step report.
 : > "$tmp/steps"
 rm -f "$tmp/step-reported"
