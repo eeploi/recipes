@@ -18,7 +18,7 @@ A new server runs a small script once, as root, at its first boot (cloud-init us
 |---|---|
 | `stack/` | The steps every Ubuntu release shares: apt retries, the deploy user, sudo, SSH, the firewall, fail2ban, updates, nginx, logs, start; and their probes |
 | `ubuntu-26.04/` | What differs per Ubuntu release: the user data (`bootstrap`), the list of steps (`steps`), the list of probes (`probes`), cloud-init's start after AppArmor (`00-cloud-init.sh`), the packages (`01-packages.sh`), with the source for another PHP version than Ubuntu's, and their probes |
-| `first-boot/` | Only at a first boot: the first boot's values, the report of a failed step, the root password lock, the clean baseline (what the provider's image added), the swap file, the helper download and the call to it, the owner's admin user, the first updates and the report of the host keys and addresses |
+| `first-boot/` | Only at a first boot: the first boot's values, the report of a failed step and the step reports, the root password lock, the clean baseline (what the provider's image added), the swap file, the helper download and the call to it, the owner's admin user, the first updates and the report of the host keys and addresses |
 | `bin/` | Not part of a server's script: the layout check, the render of the steps that shellcheck reads, the run of each `always` step twice (CI), the test that each check is read-only (CI), the test of the report to eeploi (CI), the test of the PHP source's retry (CI), the tests of the probes and of the helper's server report (CI), the test of the admin user (CI), the release command and its build, and the test of the release command against a fake GitHub (CI) |
 
 ## Decisions
@@ -33,6 +33,8 @@ Two lists, each in the order its files run:
 - **`ubuntu-26.04/steps`: the release.** At a first boot eeploi-helper runs every step (`eeploi-helper first-boot VERSION PROVIDER`), each as a script of its own: `stack/start.sh`, `stack/values.sh`, `first-boot/start.sh`, then the step under `set -euo pipefail`. On a live server it runs only the `always` steps, without `first-boot/start.sh` (`recipe-run VERSION PROVIDER`). Either way it fills in only `{user}`, `{port}`, `{php}`, `{version}` and `{name}`.
 
 Each step sets `STEP` to its number and name, so a failure reports the step it failed in.
+
+Each step but step 11 also belongs to one of six groups, in this order: `helper` (step 0), `packages` (step 1), `users` (steps 2 and 3), `ssh-firewall` (SSH, the admin user, steps 5 and 6), `updates` (step 7) and `web-server` (steps 8 to 10). `first-boot/start.sh` lists the group of each step by its `STEP`. At a first boot, each group's first step sends its name to eeploi as it starts (`helper` as soon as the user data has read the values), once (`POST` to the report URL with `/steps/<group>` appended, no body). It gets one try, in the background, for 5 seconds at most, and the first boot never waits for it (D-34).
 
 | Step | File | Does |
 |---|---|---|

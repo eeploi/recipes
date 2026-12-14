@@ -5,7 +5,8 @@
 # (first-boot/run.sh). Every step of the release holds only the values the helper fills, and so does
 # first-boot/start.sh, which starts each of them at a first boot (bin/render.sh --release-step). A
 # provider leaves out only steps of the release. Each list of steps
-# has a list of probes, whose probes are named, listed and in PROBES.md as below. Every D-n a
+# has a list of probes, whose probes are named, listed and in PROBES.md as below. Every step but the
+# final report has one of the six groups its step report names, in order (first-boot/start.sh). Every D-n a
 # comment names is an entry in DECISIONS.md, numbered in order. Step 1 and its check pin the same
 # Composer and npm.
 set -uo pipefail
@@ -88,6 +89,44 @@ for list in ubuntu-*/bootstrap; do
 done
 grep -qxF "(umask 077 && printf '%s' '{values}' | base64 -d > /etc/eeploi/first-boot.conf)" first-boot/values.sh \
   || bad first-boot/values.sh "does not write {values} as one base64 string in single quotes"
+
+# D-34: every step but the final report has one group in first-boot/start.sh (STEP_GROUPS), by its
+# STEP, and each line there is a step's. In the order a first boot runs them (the user data, the
+# release at its call, then the rest of the user data), the groups run one after the other, each
+# in one run of steps, exactly as GROUP_NAMES; counted from first-boot/start.sh, which sends them (a
+# step before it is in the first group).
+GROUP_NAMES='helper packages users ssh-firewall updates web-server'
+NO_GROUP='first-boot/11-report.sh'
+step_groups=$(sed -n "/^IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true\$/,/^GROUPS\$/p" first-boot/start.sh | sed '1d;$d')
+[ -n "$step_groups" ] || bad first-boot/start.sh "has no STEP_GROUPS"
+step_names=$'\n'
+for steps in ubuntu-*/steps; do
+  runs='' last='' sends=0
+  # shellcheck disable=SC2094 # bad() only prints
+  while IFS= read -r file; do
+    [ "$file" != first-boot/start.sh ] || sends=1
+    if ! [[ $file =~ /[0-9][0-9]-[^/]*\.sh$ ]] || [ ! -f "$file" ]; then continue; fi
+    name=$(sed -n "s/^STEP=\(['\"]\)\(.*\)\1\$/\2/p" "$file" | head -n 1)
+    step_names+="$name"$'\n'
+    group='' n=0
+    while read -r g step; do [ "$step" != "$name" ] || { group=$g; n=$((n + 1)); }; done <<< "$step_groups"
+    case " $NO_GROUP " in
+      *" $file "*) [ "$n" -eq 0 ] || bad "$file" "is the final report, and has a group"; continue ;;
+    esac
+    [ "$n" -eq 1 ] || { bad "$file" "has no one group in first-boot/start.sh (STEP_GROUPS, by STEP='$name')"; continue; }
+    if [ "$sends" -eq 0 ]; then
+      [ "$group" = "${GROUP_NAMES%% *}" ] || bad "$file" "runs before first-boot/start.sh, so its group is ${GROUP_NAMES%% *}, not $group"
+      continue
+    fi
+    [ "$group" = "$last" ] || runs+=" $group"
+    last=$group
+  done < <(bootstrap=${steps%/steps}/bootstrap
+    { sed '/^first-boot\/run\.sh$/q' "$bootstrap"; cat "$steps"; sed '1,/^first-boot\/run\.sh$/d' "$bootstrap"; } | grep -vE '^(#|$)')
+  [ "${runs# }" = "$GROUP_NAMES" ] || bad "$steps" "runs the groups as: ${runs# }; not one after the other as: $GROUP_NAMES"
+done
+while read -r group name; do
+  case "$step_names" in *$'\n'"$name"$'\n'*) ;; *) bad first-boot/start.sh "STEP_GROUPS: $name is no step's STEP" ;; esac
+done <<< "$step_groups"
 
 # Each line in providers: a name, then the steps of the release it leaves out, if any.
 # shellcheck disable=SC2094 # bad() only prints

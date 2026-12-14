@@ -232,7 +232,8 @@ jobs:
 
       # In a copy of the tree: an always step with a value the helper does not fill fails the
       # layout, and does not render to run on its own; so does a first-boot step of the release, and
-      # first-boot/start.sh. A provider that leaves out a step the release doesn't have fails the
+      # first-boot/start.sh. A step without a group (its STEP renamed), a group eeploi doesn't know
+      # and the groups out of order fail the layout. A provider that leaves out a step the release doesn't have fails the
       # layout. A probe not in PROBES.md fails the layout, as does a probe file in no list of probes.
       # A step that is a link fails the layout, as does a file in the list with a path the helper
       # refuses, and a link to the fingerprint, which the layout doesn't read, fails the release.
@@ -254,6 +255,22 @@ jobs:
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed {report_url} in first-boot/start.sh'; exit 1; fi
           echo "$out"
           grep -qxF 'first-boot/start.sh: is in the release, and holds a value the helper does not fill' <<< "$out"
+          git checkout -q first-boot/start.sh
+          sed -i "s/^STEP='9. Logs'\$/STEP='9. Log rotation'/" stack/09-logs.sh
+          if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a step without a group'; exit 1; fi
+          echo "$out"
+          grep -qxF "stack/09-logs.sh: has no one group in first-boot/start.sh (STEP_GROUPS, by STEP='9. Log rotation')" <<< "$out"
+          grep -qxF "first-boot/start.sh: STEP_GROUPS: 9. Logs is no step's STEP" <<< "$out"
+          git checkout -q stack/09-logs.sh
+          sed -i 's/^web-server 9. Logs$/logs 9. Logs/' first-boot/start.sh
+          if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a group eeploi does not know'; exit 1; fi
+          echo "$out"
+          grep -qxF 'ubuntu-26.04/steps: runs the groups as: helper packages users ssh-firewall updates web-server logs web-server; not one after the other as: helper packages users ssh-firewall updates web-server' <<< "$out"
+          git checkout -q first-boot/start.sh
+          sed -i 's/^users 2. Deploy user$/ssh-firewall 2. Deploy user/' first-boot/start.sh
+          if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed the groups out of order'; exit 1; fi
+          echo "$out"
+          grep -qxF 'ubuntu-26.04/steps: runs the groups as: helper packages ssh-firewall users ssh-firewall updates web-server; not one after the other as: helper packages users ssh-firewall updates web-server' <<< "$out"
           git checkout -q first-boot/start.sh
           echo 'generic without first-boot/00-helper.sh' >> providers
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a provider without a step of the user data'; exit 1; fi
@@ -899,7 +916,8 @@ jobs:
       # (bin/test-admin-user.sh makes its own) and reporting to a fake eeploi. Its call to the
       # helper's first-boot downloads that release, checks its signature and every file, runs every
       # step, then every check, and ends "result ok", with the helper's state of the release. The
-      # first boot ends with one report, the host keys, and no failure; first-boot.conf is gone, the
+      # first boot sends the six step reports, each once (their arrival order isn't promised), to a
+      # fake eeploi that never answers them, then one report, the host keys, and no failure; first-boot.conf is gone, the
       # image's user too, and after the first boot's updates no update waits. Then eeploi's swap check fails with
       # the swap off and with another swappiness, and the step puts both right.
       - name: server, built
@@ -941,18 +959,24 @@ jobs:
           server.socket = tls.wrap_socket(server.socket, server_side=True)
           server.serve_forever()"
             timeout 30 bash -c "until curl -fsS -o /dev/null https://localhost:8443/v99.0.0/recipes-99.0.0.tar.gz; do sleep 1; done"
-            # The fake eeploi: 200 for each report, each body in /root/reports.
+            # The fake eeploi: each path in /root/requests. 200 for each report, each body in
+            # /root/reports; a step report it takes and never answers (30 seconds), as a slow eeploi.
             systemd-run -q --unit=eeploi python3 -c "
-          import http.server
+          import http.server, time
           class Handler(http.server.BaseHTTPRequestHandler):
               def do_POST(self):
                   body = self.rfile.read(int(self.headers.get(\"Content-Length\", 0)))
+                  with open(\"/root/requests\", \"a\") as f:
+                      f.write(self.path + \"\\n\")
+                  if \"/steps/\" in self.path:
+                      time.sleep(30)
+                      return
                   with open(\"/root/reports\", \"ab\") as f:
                       f.write(body + b\"\\n\")
                   self.send_response(200)
                   self.send_header(\"Content-Length\", \"0\")
                   self.end_headers()
-          http.server.HTTPServer((\"127.0.0.1\", 8099), Handler).serve_forever()"
+          http.server.ThreadingHTTPServer((\"127.0.0.1\", 8099), Handler).serve_forever()"
             RENDER_ADMIN=none RENDER_REPORT_URL=http://127.0.0.1:8099/report bin/render.sh --bootstrap > /root/user-data.sh
             timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:8099/; do sleep 1; done"
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.
@@ -964,7 +988,9 @@ jobs:
             grep -qx "result ok" /root/user-data.log
             if grep -E "^step (failed|skipped) |^check failed " /root/user-data.log; then echo "a step or check failed"; exit 1; fi
             grep -qx "release 99.0.0" /var/lib/eeploi/recipes/state
-            cat /root/reports
+            cat /root/requests /root/reports
+            diff <(printf "/report/steps/%s\n" helper packages users ssh-firewall updates web-server | sort) <(head -n 6 /root/requests | sort)
+            [ "$(tail -n +7 /root/requests)" = /report ]
             [ "$(grep -c . /root/reports)" = 1 ]
             grep -qE "^host_keys=(ssh|ecdsa)-" /root/reports
             if [ -e /etc/eeploi/first-boot.conf ]; then echo "first-boot.conf is still there"; exit 1; fi

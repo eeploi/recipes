@@ -299,7 +299,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - **Fixed in the files:** the npm pin and the PHP source's codename; the PHP source is part of step 1 for any PHP but Ubuntu's own.
   - **`generic`:** a release for a server eeploi didn't create, the same without step 0's clean baseline.
   - **Gone:** the script run by hand.
-- **Why:** the user data had nearly reached a provider's 32 KiB limit, and grew with each step. Now its size doesn't depend on the number of steps. Every line that runs as root comes from a signed release, as updates already do. A first boot and an update run the same files in the same way.
+- **Why:** the user data had nearly reached a provider's 32 KiB limit, and grew with each step. Now its size doesn't depend on the number of steps. Changed on 2026-12-14: one list line per step in the user data, about 25 bytes (was: the user data's size doesn't depend on the number of steps; D-34). Every line that runs as root comes from a signed release, as updates already do. A first boot and an update run the same files in the same way.
 - **Before the call:** the root lock (first of all), apt's retries and timers, `recipes.conf` and the helper stay in the user data.
   - The root lock: a provider may set a root password at create, and the helper's download comes first.
   - apt's retries and timers: the user data runs apt itself.
@@ -311,3 +311,17 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - The steps read their values from a file the user data wrote, as data, checked by `first-boot/start.sh` and again by each step.
   - The report window counts from that file's time.
 - **Where:** `ubuntu-26.04/bootstrap`, `first-boot/values.sh`, `first-boot/start.sh`, `first-boot/run.sh`, `first-boot/00-helper.sh`, `bin/render.sh`
+
+## D-34: A step report never holds up the first boot
+
+- **Kind:** decision
+- **Decided:** 2026-12-14
+- **What:** a first boot tells eeploi how far it got: each group of steps sends its name once, as its first step starts; `helper` as soon as the user data has read the values (`0. Values`), as root's password lock runs before that. A step report is a `POST` to the report URL with `/steps/<group>` appended, without a body. There are six groups, in this order: `helper`, `packages`, `users`, `ssh-firewall`, `updates`, `web-server`. They are the contract with eeploi. A new, renamed or renumbered step joins one of them, and the names stay. The final report has no group. The admin user (`first-boot/04-admin-user.sh`) runs between SSH and the firewall, so it is in `ssh-firewall`, and the groups run one after the other. The reports go out in that order, but their arrival isn't promised: two groups that start close together can arrive swapped, so eeploi keeps the furthest group it has seen and ignores an earlier one. `first-boot/start.sh` lists each step's group by its `STEP`, and its DEBUG trap sends the report when `STEP` changes to a group's first step. That covers the user data's steps and, since `first-boot/start.sh` runs in front of each of them, the release's too. A marker in `/run/eeploi-first-boot-steps` holds the groups sent, one a line. `bin/check-layout.sh` checks that every step but the final report has one of the six groups, and that the groups run in order.
+- **Why:** between the start and the final report a first boot takes minutes, and eeploi had no sign of progress. The list lives in `first-boot/start.sh`, not in the steps, so no step changes and a live server runs no step again for it. The helper needs no change.
+- **Accepted:**
+  - Each report gets one try, in the background, for 5 seconds at most, and prints nothing. A report that fails or gets no answer is lost, and eeploi shows less progress. The failure report and the final report keep their retries.
+  - The list is in the user data: one line a step, about 25 bytes (D-33, changed).
+  - `/steps/<group>` goes on the end of the report URL, so a URL with `?` or `#` sends no step reports (eeploi's has neither).
+  - The `helper` report goes out before the user data installs curl (`0. Helper`): on an image without curl it is lost.
+  - A step whose `STEP` changes needs a matching line in the list. `bin/check-layout.sh` fails otherwise.
+- **Where:** `first-boot/start.sh`, `bin/check-layout.sh`
