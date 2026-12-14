@@ -6,6 +6,12 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.16.1
+
+### Fixed
+
+- Every report of a first boot goes over IPv4 (`curl -4`), as the final report already did: the step reports and the failure report too, so all of them come from the same address. On a server with IPv6 too, a step report or the failure report could go over IPv6, and a receiver that checks the server's address would refuse it. `-4` moved into `report()` (`first-boot/start.sh`), so the failure report and the final report share it (D-34).
+
 ## 0.16.0
 
 ### Added

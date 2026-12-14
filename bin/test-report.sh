@@ -4,9 +4,10 @@
 # failures, a redirect, the cap with eeploi down and with no connection at all. The URL's token
 # never shows in the output. Then step 11 itself, with a fake ip: over IPv4, with the server's
 # IPv6, and without one. Then the step reports (step_report() in first-boot/start.sh): every step's
-# STEP in the order a first boot sets them sends the six groups, each once, in order; with a fake
-# eeploi that hangs on them, and with none at all, step_report returns at once and prints nothing,
-# and a report after it still gets its retries. For CI.
+# STEP in the order a first boot sets them sends the six groups, each once, in order, over IPv4;
+# with a fake eeploi that hangs on them, and with none at all, step_report returns at once and
+# prints nothing, and a report after it still gets its retries; a failing step's failure report
+# goes over IPv4. For CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -214,12 +215,14 @@ else
   echo 'step reports, in order: ok'
 fi
 
-# A step report gets one try of 5 seconds at most: curl with --max-time 5, and no --retry.
-if [ "$(grep -A 1 -x -- --max-time "$tmp/step-curl-args" | tail -n 1)" != 5 ] || grep -q -- --retry "$tmp/step-curl-args"; then
-  echo "step reports, one try: curl's arguments: $(tr '\n' ' ' < "$tmp/step-curl-args")"
+# A step report gets one try of 5 seconds at most, over IPv4: curl with --max-time 5 and -4, and no
+# --retry.
+if [ "$(grep -A 1 -x -- --max-time "$tmp/step-curl-args" | tail -n 1)" != 5 ] || grep -q -- --retry "$tmp/step-curl-args" \
+  || ! grep -qx -- -4 "$tmp/step-curl-args"; then
+  echo "step reports, one try over IPv4: curl's arguments: $(tr '\n' ' ' < "$tmp/step-curl-args")"
   fail=1
 else
-  echo 'step reports, one try: ok'
+  echo 'step reports, one try over IPv4: ok'
 fi
 
 # A report URL with a query or a fragment, and an empty STEP: no step report.
@@ -253,8 +256,9 @@ fi
 
 # The real DEBUG trap, with eeploi hanging on step reports: two steps, the second fails. One
 # failure report, with that step and its last line, the values file gone, within 3 seconds (the
-# failure report waits 1), and nothing printed but the steps' lines and the report's try.
+# failure report waits 1), over IPv4, and nothing printed but the steps' lines and the report's try.
 rm -f "$tmp/reported"
+: > "$tmp/curl-args"
 touch "$tmp/conf"
 steps_ 'step reports, a failing step' 200 "REPORTED='$tmp/reported' FIRST_BOOT_CONF='$tmp/conf'
   $traps
@@ -271,6 +275,9 @@ elif [ "$(grep -c . <<< "$out")" -ne 3 ] || [ "$(grep -c '^Report: try 1, HTTP 2
   fail=1
 elif [ "$(cat "$tmp/bodies")" != 'failed=1.+Packages&error=the+last+line' ] || [ -e "$tmp/conf" ] || ! got_steps --any helper packages; then
   echo 'step reports, a failing step: not one failure report of step 1 and its line, the values file gone, and both groups'
+  fail=1
+elif ! grep -qx -- -4 "$tmp/curl-args"; then
+  echo 'step reports, a failing step: the failure report not over IPv4 (no curl -4)'
   fail=1
 else
   echo 'step reports, a failing step: ok'
