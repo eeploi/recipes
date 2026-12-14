@@ -214,20 +214,14 @@ else
   echo 'step reports, in order: ok'
 fi
 
-# A step report gets one try of 5 seconds at most: curl with --max-time 5, and no --retry.
-if [ "$(grep -A 1 -x -- --max-time "$tmp/step-curl-args" | tail -n 1)" != 5 ] || grep -q -- --retry "$tmp/step-curl-args"; then
-  echo "step reports, one try: curl's arguments: $(tr '\n' ' ' < "$tmp/step-curl-args")"
+# A step report gets one try of 5 seconds at most, over IPv4: curl with --max-time 5 and -4, and no
+# --retry.
+if [ "$(grep -A 1 -x -- --max-time "$tmp/step-curl-args" | tail -n 1)" != 5 ] || grep -q -- --retry "$tmp/step-curl-args" \
+  || ! grep -qx -- -4 "$tmp/step-curl-args"; then
+  echo "step reports, one try over IPv4: curl's arguments: $(tr '\n' ' ' < "$tmp/step-curl-args")"
   fail=1
 else
-  echo 'step reports, one try: ok'
-fi
-
-# A step report goes over IPv4, as the final report: curl with -4.
-if ! grep -qx -- -4 "$tmp/step-curl-args"; then
-  echo "step reports, over IPv4: curl's arguments: $(tr '\n' ' ' < "$tmp/step-curl-args")"
-  fail=1
-else
-  echo 'step reports, over IPv4: ok'
+  echo 'step reports, one try over IPv4: ok'
 fi
 
 # A report URL with a query or a fragment, and an empty STEP: no step report.
@@ -261,8 +255,9 @@ fi
 
 # The real DEBUG trap, with eeploi hanging on step reports: two steps, the second fails. One
 # failure report, with that step and its last line, the values file gone, within 3 seconds (the
-# failure report waits 1), and nothing printed but the steps' lines and the report's try.
+# failure report waits 1), over IPv4, and nothing printed but the steps' lines and the report's try.
 rm -f "$tmp/reported"
+: > "$tmp/curl-args"
 touch "$tmp/conf"
 steps_ 'step reports, a failing step' 200 "REPORTED='$tmp/reported' FIRST_BOOT_CONF='$tmp/conf'
   $traps
@@ -279,6 +274,9 @@ elif [ "$(grep -c . <<< "$out")" -ne 3 ] || [ "$(grep -c '^Report: try 1, HTTP 2
   fail=1
 elif [ "$(cat "$tmp/bodies")" != 'failed=1.+Packages&error=the+last+line' ] || [ -e "$tmp/conf" ] || ! got_steps --any helper packages; then
   echo 'step reports, a failing step: not one failure report of step 1 and its line, the values file gone, and both groups'
+  fail=1
+elif ! grep -qx -- -4 "$tmp/curl-args"; then
+  echo 'step reports, a failing step: the failure report not over IPv4 (no curl -4)'
   fail=1
 else
   echo 'step reports, a failing step: ok'

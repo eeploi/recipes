@@ -54,10 +54,10 @@ first_boot_values || exit 1
 # comes. Only the step name and the last line the failing step printed go out (what failed, such
 # as a host or a package), never the rest of the output, and never a known harmless notice. All
 # output still reaches cloud-init's log as well.
-# A report to eeploi tries every 30 seconds until eeploi takes it (2xx) or refuses it (a 3xx, or
-# any other 4xx than 408 and 429: the link has expired or was used), and stops 30 minutes after
-# the user data wrote the values, about when eeploi's own window ends. Each try prints its number
-# and HTTP code, never the URL.
+# A report to eeploi goes over IPv4 and tries every 30 seconds until eeploi takes it (2xx) or
+# refuses it (a 3xx, or any other 4xx than 408 and 429: the link has expired or was used), and stops
+# 30 minutes after the user data wrote the values, about when eeploi's own window ends. Each try
+# prints its number and HTTP code, never the URL.
 REPORT_EVERY=30
 REPORT_FOR=1800
 REPORT_FROM=$(stat -c %Y "$FIRST_BOOT_CONF")
@@ -68,7 +68,7 @@ report() {
     try=$((try + 1))
     # The code is that of the last status line in the headers, none without an answer. Its first
     # three characters only, as a status line without a reason phrase ends in a CR.
-    headers=$(curl -s -o /dev/null -D - --max-time 20 "$@" "$REPORT_URL") && rc=0 || rc=$?
+    headers=$(curl -4 -s -o /dev/null -D - --max-time 20 "$@" "$REPORT_URL") && rc=0 || rc=$?
     code=$(awk '/^HTTP\//{ c = substr($2, 1, 3) } END { print c }' <<< "$headers")
     echo "Report: try $try, HTTP ${code:-none}, curl $rc"
     case "$code" in
