@@ -92,8 +92,8 @@ grep -qxF "(umask 077 && printf '%s' '{values}' | base64 -d > /etc/eeploi/first-
 
 # D-34: every step but the final report has one group in first-boot/start.sh (STEP_GROUPS), by its
 # STEP, one of the six eeploi knows, and each line there is a step's. In the order a first boot runs
-# them (the user data, the release at its call, then the rest of the user data), each group first
-# comes after the one before it in GROUP_NAMES, and all six come.
+# them (the user data, the release at its call, then the rest of the user data), the groups come
+# one after the other as in GROUP_NAMES, each in one run of steps, and all six come.
 GROUP_NAMES='helper packages users ssh-firewall updates web-server'
 NO_GROUP='first-boot/11-report.sh'
 step_groups=$(sed -n "/^IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true\$/,/^GROUPS\$/p" first-boot/start.sh | sed '1d;$d')
@@ -119,8 +119,8 @@ for steps in ubuntu-*/steps; do
     for group in $GROUP_NAMES; do [ "$group" != "$groups" ] || break; i=$((i + 1)); done
     if [ "$i" -eq "$next" ]; then
       next=$((next + 1))
-    elif [ "$i" -gt "$next" ]; then
-      bad "$file" "starts group $groups before the groups in front of it in GROUP_NAMES"
+    elif [ "$i" -ne $((next - 1)) ]; then
+      bad "$file" "is in group $groups, out of order: the groups run one after the other as in GROUP_NAMES"
     fi
   done < <(bootstrap=${steps%/steps}/bootstrap
     { sed '/^first-boot\/run\.sh$/q' "$bootstrap"; cat "$steps"; sed '1,/^first-boot\/run\.sh$/d' "$bootstrap"; } | grep -vE '^(#|$)')
