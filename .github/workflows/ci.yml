@@ -361,7 +361,10 @@ jobs:
       # file, then running too), with ufw's own sysctl file as Ubuntu ships it (D-30: martians off): applied
       # after systemd-sysctl as at boot, then on disk only; step 7 changes only its two lines, and
       # then the boot order leaves martians logged. Also with a second line for a key at 0, or none
-      # at all and no newline at the end of the file (the last line stays as it was). And without its apt lines: every line of a check counts, not only
+      # at all and no newline at the end of the file (the last line stays as it was). Also with
+      # cloud-init's CVE notice where root-locked is there, and with Vultr's box alone in /etc/motd;
+      # step 7 removes both, and leaves the notice without root-locked and an /etc/motd with any
+      # other text (a * line under the box too, or a partial box) as it was. And without its apt lines: every line of a check counts, not only
       # the last. getty.target is masked in the image: the container sees the runner's /dev/tty1,
       # where getty@tty1 exits at once and is restarted until systemd's start limit leaves it
       # failed, during whichever step runs then. A container has no console to log in on.
@@ -384,6 +387,7 @@ jobs:
             cp /etc/ufw/sysctl.conf /tmp/ufw-ubuntu
             bin/run-twice.sh
             systemctl is-active fail2ban nginx
+            bin/render.sh --step stack/07-updates.sh > /tmp/step-07
             bin/render.sh --check stack/07-updates.sh > /tmp/check-07
             fails_07() {
               if bash /tmp/check-07 2> /tmp/out-07; then echo "07 check passed with $1"; exit 1; fi
@@ -395,7 +399,7 @@ jobs:
             bash /tmp/check-07
             echo cubic > /proc/sys/net/ipv4/tcp_congestion_control
             fails_07 "cubic" "tcp_congestion_control is not bbr"
-            bash <(bin/render.sh --step stack/07-updates.sh)
+            bash /tmp/step-07
             bash /tmp/check-07
             cp /etc/apt/apt.conf.d/52eeploi-unattended /tmp/52eeploi-unattended
             echo "Unattended-Upgrade::Origins-Pattern { \"origin=*\"; };" > /etc/apt/apt.conf.d/51zzz
@@ -406,18 +410,18 @@ jobs:
             cp /tmp/52eeploi-unattended /etc/apt/apt.conf.d/52eeploi-unattended
             rm /etc/apt/apt.conf.d/52eeploi-conffiles
             fails_07 "no confold" "dpkg: not --force-confdef"
-            bash <(bin/render.sh --step stack/07-updates.sh)
+            bash /tmp/step-07
             bash /tmp/check-07
             systemctl unmask --quiet ctrl-alt-del.target
             fails_07 "ctrl-alt-del.target unmasked" "ctrl-alt-del.target is not masked"
-            bash <(bin/render.sh --step stack/07-updates.sh)
+            bash /tmp/step-07
             bash /tmp/check-07
             cad=/etc/systemd/system.conf.d/60-eeploi-ctrl-alt-del.conf
             sed -i "s/=none$/=reboot-force/" "$cad"
             fails_07 "reboot-force in the file" "60-eeploi-ctrl-alt-del.conf: not CtrlAltDelBurstAction=none"
             systemctl daemon-reexec
             fails_07 "the burst action reboot-force" "CtrlAltDelBurstAction is not none"
-            bash <(bin/render.sh --step stack/07-updates.sh)
+            bash /tmp/step-07
             bash /tmp/check-07
             ufw=/etc/ufw/sysctl.conf
             all=net/ipv4/conf/all/log_martians default=net/ipv4/conf/default/log_martians
@@ -427,7 +431,7 @@ jobs:
             fails_07 "the ufw sysctl file of Ubuntu at boot" "/proc/sys/net/ipv4/conf/all/log_martians is not 1"
             /usr/lib/systemd/systemd-sysctl
             fails_07 "the ufw sysctl file of Ubuntu" "/etc/ufw/sysctl.conf: not $all=1"
-            bash <(bin/render.sh --step stack/07-updates.sh)
+            bash /tmp/step-07
             changed=$(printf "< %s=0\n< %s=0\n> %s=1\n> %s=1" "$all" "$default" "$all" "$default")
             [ "$(diff /tmp/ufw-ubuntu "$ufw" | grep "^[<>]")" = "$changed" ] || { diff /tmp/ufw-ubuntu "$ufw"; exit 1; }
             boot
@@ -438,9 +442,41 @@ jobs:
             truncate -s -1 "$ufw"
             last=$(tail -n 1 "$ufw")
             fails_07 "no line, and no newline at the end" "/etc/ufw/sysctl.conf: not $default=1"
-            bash <(bin/render.sh --step stack/07-updates.sh)
+            bash /tmp/step-07
             bash /tmp/check-07
             grep -qxF "$last" "$ufw"
+            mkdir -p /etc/eeploi
+            [ ! -e /etc/motd ] || cp -a /etc/motd /tmp/motd-image
+            box() { printf "%s\n" "****PLEASE NOTE****" "* Please use cloud-init status *" "* Remove this message by editing /etc/motd *"; }
+            kept() { cp /etc/motd /tmp/motd-kept; bash /tmp/step-07; cmp /etc/motd /tmp/motd-kept; }
+            echo "cloud-init notice" > /etc/update-motd.d/93-cve-cloud-init
+            bash /tmp/check-07
+            bash /tmp/step-07
+            [ -e /etc/update-motd.d/93-cve-cloud-init ]
+            touch /etc/eeploi/root-locked
+            fails_07 "the CVE notice, root locked" "cloud-init'\''s CVE-2026-122155 login notice is still there"
+            bash /tmp/step-07
+            [ ! -e /etc/update-motd.d/93-cve-cloud-init ]
+            box > /etc/motd
+            fails_07 "the box in /etc/motd" "/etc/motd still holds the provider'\''s cloud-init box"
+            bash /tmp/step-07
+            [ -f /etc/motd ]
+            [ ! -s /etc/motd ]
+            bash /tmp/check-07
+            echo "Welcome to shop.example" > /etc/motd
+            kept
+            { box; echo; echo "Maintenance on Sundays"; } > /etc/motd
+            kept
+            { box; echo "* Maintenance on Sundays"; } > /etc/motd
+            kept
+            bash /tmp/check-07
+            box | grep -v "Remove this message" > /etc/motd
+            kept
+            rm /etc/motd /etc/eeploi/root-locked
+            bash /tmp/step-07
+            [ ! -e /etc/motd ]
+            bash /tmp/check-07
+            [ ! -e /tmp/motd-image ] || mv /tmp/motd-image /etc/motd
             rm /etc/apt/apt.conf.d/20auto-upgrades
             ! bash /tmp/check-07'
 
@@ -999,7 +1035,8 @@ jobs:
             mv /root/root-locked /etc/eeploi/root-locked'
 
       # The first boot's updates, as their check sees them: without the record step 7 writes once it
-      # installed them (/etc/eeploi/updated), the check fails.
+      # installed them (/etc/eeploi/updated), the check fails. Run again, step 7 removes cloud-init's CVE
+      # login notice its update may write.
       - name: server, recipe-run without the update record
         run: |
           docker exec server bash -euc '
@@ -1008,7 +1045,11 @@ jobs:
             mv /etc/eeploi/updated /root/updated
             if out=$(run); then echo "$out"; echo "recipe-run passed without the update record"; exit 1; fi
             grep -qxF "check failed first-boot/07-upgrade.check.sh" <<< "$out" || { echo "$out"; exit 1; }
-            mv /root/updated /etc/eeploi/updated'
+            mv /root/updated /etc/eeploi/updated
+            [ -f /etc/eeploi/root-locked ]
+            echo "cloud-init notice" > /etc/update-motd.d/93-cve-cloud-init
+            bash <(bin/render.sh --step first-boot/07-upgrade.sh)
+            [ ! -e /etc/update-motd.d/93-cve-cloud-init ]'
 
       # Step 4 runs again and changes nothing (and leaves the package's moduli file as it is), and its
       # check passes. Then the check fails on each setting turned back in a drop-in that sorts

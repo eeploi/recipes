@@ -12,6 +12,11 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 - Step 1 installs PHP's gmp, soap and bz2 extensions (`php<version>-gmp`, `-soap`, `-bz2`), for Ubuntu's PHP and one from packages.sury.org alike. An app that requires one (such as `ext-gmp` for elliptic-curve crypto) failed at `composer install`. Step 1's check needs `php<version> -m` and `php-fpm<version> -m` to list all three.
 
+### Changed
+
+- Step 7 removes cloud-init's CVE-2026-122155 login notice (`/etc/update-motd.d/93-cve-cloud-init`), which the update of cloud-init writes on DigitalOcean and Vultr, on any server where step 0 locked root's password (`/etc/eeploi/root-locked`): at a first boot after the updates (`first-boot/07-upgrade.sh`), and on a live server (`stack/07-updates.sh`).
+- Step 7 (`stack/07-updates.sh`) empties `/etc/motd` when it holds only Vultr's static box ("cloud-init may still be running"); a file with any other text stays as it is, also a `*` line under the box. Its check needs both notices gone.
+
 ## 0.14.0
 
 ### Changed
