@@ -4,9 +4,10 @@
 # failures, a redirect, the cap with eeploi down and with no connection at all. The URL's token
 # never shows in the output. Then step 11 itself, with a fake ip: over IPv4, with the server's
 # IPv6, and without one. Then the step reports (step_report() in first-boot/start.sh): every step's
-# STEP in the order a first boot sets them sends the six groups, each once, in order; with a fake
-# eeploi that hangs on them, and with none at all, step_report returns at once and prints nothing,
-# and a report after it still gets its retries. For CI.
+# STEP in the order a first boot sets them sends the six groups, each once, in order, over IPv4;
+# with a fake eeploi that hangs on them, and with none at all, step_report returns at once and
+# prints nothing, and a report after it still gets its retries; a failing step's failure report
+# goes over IPv4. For CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

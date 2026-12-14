@@ -34,7 +34,7 @@ Two lists, each in the order its files run:
 
 Each step sets `STEP` to its number and name, so a failure reports the step it failed in.
 
-Each step but step 11 also belongs to one of six groups, in this order: `helper` (step 0), `packages` (step 1), `users` (steps 2 and 3), `ssh-firewall` (SSH, the admin user, steps 5 and 6), `updates` (step 7) and `web-server` (steps 8 to 10). `first-boot/start.sh` lists the group of each step by its `STEP`. At a first boot, each group's first step sends its name to eeploi as it starts (`helper` as soon as the user data has read the values), once (`POST` to the report URL with `/steps/<group>` appended, no body). It gets one try, in the background, for 5 seconds at most, and the first boot never waits for it (D-34).
+Each step but step 11 also belongs to one of six groups, in this order: `helper` (step 0), `packages` (step 1), `users` (steps 2 and 3), `ssh-firewall` (SSH, the admin user, steps 5 and 6), `updates` (step 7) and `web-server` (steps 8 to 10). `first-boot/start.sh` lists the group of each step by its `STEP`. At a first boot, each group's first step sends its name to eeploi as it starts (`helper` as soon as the user data has read the values), once (`POST` to the report URL with `/steps/<group>` appended, no body). It gets one try, over IPv4, in the background, for 5 seconds at most, and the first boot never waits for it (D-34). The failure report and step 11's report go over IPv4 too.
 
 | Step | File | Does |
 |---|---|---|
@@ -97,7 +97,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   Every `.sh` passes `bash -n`, and shellcheck passes on the scripts `bin/render.sh` makes from the steps (they are fragments): the whole first boot, the user data and each step as the helper runs it; on the checks and on `bin/`.
   The layout holds: `bin/check-layout.sh` says what it checks, step 1 and its check pinning the same Composer and npm among it.
   Every `minisign -V` takes only a prehashed signature.
-  The first boot's report to eeploi works against a fake eeploi, and step 11 sends it over IPv4, with the server's IPv6 and without one.
+  The first boot's report to eeploi works against a fake eeploi, and step 11 sends it over IPv4, with the server's IPv6 and without one. Step reports and the failure report go over IPv4 too.
   The first boot's values are written root's and 0600, read as given and never as bash, refused when the file or a value is wrong, and a failure is reported once a server.
   A release builds from a tag, matches its manifest, and refuses what the helper would refuse; `generic`'s manifest has every step but the clean baseline.
   `--verify` takes only a release that is unchanged and signed, prehashed, with the right key.
