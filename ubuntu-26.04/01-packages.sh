@@ -115,9 +115,11 @@ printf '%s\n' "$SURY_OUT"
 fi
 # Without recommends: here they brought a desktop terminal (alacritty), fonts, X11 tools and webpack;
 # every program a site needs is a dependency. The line above keeps its few (fail2ban's).
+# gmp, soap and bz2 too: apps require them (gmp: elliptic-curve crypto) and a developer's PHP has them.
 apt-get install -yq --no-install-recommends nginx redis-server supervisor nodejs npm ${DATABASE:+"$DATABASE"} \
   php$PHP-fpm php$PHP-cli php$PHP-common php$PHP-curl php$PHP-mbstring php$PHP-xml php$PHP-zip \
-  php$PHP-bcmath php$PHP-intl php$PHP-gd php$PHP-redis php$PHP-mysql php$PHP-pgsql php$PHP-sqlite3
+  php$PHP-bcmath php$PHP-intl php$PHP-gd php$PHP-redis php$PHP-mysql php$PHP-pgsql php$PHP-sqlite3 \
+  php$PHP-gmp php$PHP-soap php$PHP-bz2
 # The downloads below run only once checked: pinned_download NAME URL SHA256 FILE downloads URL to
 # FILE, a temp file the caller made, and checks it against its pinned SHA256. A download that fails
 # or doesn't match: FILE goes, and the step stops with a message.

@@ -6,6 +6,12 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.15.0
+
+### Added
+
+- Step 1 installs PHP's gmp, soap and bz2 extensions (`php<version>-gmp`, `-soap`, `-bz2`), for Ubuntu's PHP and one from packages.sury.org alike. An app that requires one (such as `ext-gmp` for elliptic-curve crypto) failed at `composer install`. Step 1's check needs `php<version> -m` and `php-fpm<version> -m` to list all three.
+
 ## 0.14.0
 
 ### Changed

@@ -3,6 +3,13 @@
 for program in nginx "php$PHP" "php-fpm$PHP" redis-server supervisord node ufw fail2ban-client minisign; do
   command -v "$program" >/dev/null || { echo "$program is missing" >&2; exit 1; }
 done
+# PHP loads the gmp, soap and bz2 extensions step 1 installs, on the command line and in FPM.
+for php in "php$PHP" "php-fpm$PHP"; do
+  php_modules=$("$php" -m) || { echo "$php -m failed" >&2; exit 1; }
+  for module in gmp soap bz2; do
+    grep -qxF "$module" <<< "$php_modules" || { echo "$php lacks PHP's $module extension" >&2; exit 1; }
+  done
+done
 for program in /usr/local/bin/composer /usr/local/bin/npm; do
   [ -x "$program" ] || { echo "$program is missing" >&2; exit 1; }
 done
