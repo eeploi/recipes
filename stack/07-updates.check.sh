@@ -67,6 +67,6 @@ if [ -e /etc/eeploi/root-locked ] && [ -e /etc/update-motd.d/93-cve-cloud-init ]
   echo "cloud-init's CVE-2026-122155 login notice is still there" >&2; exit 1
 fi
 if grep -qsF 'PLEASE NOTE' /etc/motd && grep -qsF 'Remove this message by editing /etc/motd' /etc/motd \
-  && ! grep -qvE '^[*]|^[[:space:]]*$' /etc/motd; then
+  && ! grep -qvE '^[*].*[*][[:space:]]*$|^[[:space:]]*$' /etc/motd; then
   echo "/etc/motd still holds the provider's cloud-init box" >&2; exit 1
 fi

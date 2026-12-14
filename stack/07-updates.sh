@@ -92,9 +92,9 @@ printf '[Manager]\nCtrlAltDelBurstAction=none\n' > /etc/systemd/system.conf.d/60
 # the user data holds no secret. first-boot/07-upgrade.sh removes it too, after its update; both go
 # once DigitalOcean's and Vultr's images ship cloud-init 26.2-0ubuntu1~26.04.3 or newer. Vultr's
 # image has a static box that cloud-init may still be running: emptied only when /etc/motd holds
-# nothing else (every line a * line or blank).
+# nothing else (every line blank, or starting and ending with *).
 [ ! -e /etc/eeploi/root-locked ] || rm -f /etc/update-motd.d/93-cve-cloud-init
 if grep -qsF 'PLEASE NOTE' /etc/motd && grep -qsF 'Remove this message by editing /etc/motd' /etc/motd \
-  && ! grep -qvE '^[*]|^[[:space:]]*$' /etc/motd; then
+  && ! grep -qvE '^[*].*[*][[:space:]]*$|^[[:space:]]*$' /etc/motd; then
   : > /etc/motd
 fi

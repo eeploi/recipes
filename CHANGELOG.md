@@ -15,7 +15,7 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 ### Changed
 
 - Step 7 removes cloud-init's CVE-2026-122155 login notice (`/etc/update-motd.d/93-cve-cloud-init`), which the update of cloud-init writes on DigitalOcean and Vultr, where step 0 locked root's password (`/etc/eeploi/root-locked`): at a first boot after the updates (`first-boot/07-upgrade.sh`), and on a live server (`stack/07-updates.sh`).
-- Step 7 (`stack/07-updates.sh`) empties `/etc/motd` when it holds only Vultr's box that cloud-init may still be running; a file with any other text stays as it is. Its check needs both notices gone.
+- Step 7 (`stack/07-updates.sh`) empties `/etc/motd` when it holds only Vultr's static box ("cloud-init may still be running"); a file with any other text stays as it is, also a `*` line under the box. Its check needs both notices gone.
 
 ## 0.14.0
 
