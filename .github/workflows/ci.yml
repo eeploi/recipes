@@ -916,8 +916,8 @@ jobs:
       # (bin/test-admin-user.sh makes its own) and reporting to a fake eeploi. Its call to the
       # helper's first-boot downloads that release, checks its signature and every file, runs every
       # step, then every check, and ends "result ok", with the helper's state of the release. The
-      # first boot sends the six step reports, each once and in order, to a fake eeploi that never
-      # answers them, then one report, the host keys, and no failure; first-boot.conf is gone, the
+      # first boot sends the six step reports, each once (their arrival order isn't promised), to a
+      # fake eeploi that never answers them, then one report, the host keys, and no failure; first-boot.conf is gone, the
       # image's user too, and after the first boot's updates no update waits. Then eeploi's swap check fails with
       # the swap off and with another swappiness, and the step puts both right.
       - name: server, built
@@ -989,7 +989,8 @@ jobs:
             if grep -E "^step (failed|skipped) |^check failed " /root/user-data.log; then echo "a step or check failed"; exit 1; fi
             grep -qx "release 99.0.0" /var/lib/eeploi/recipes/state
             cat /root/requests /root/reports
-            diff <(printf "/report/steps/%s\n" helper packages users ssh-firewall updates web-server; echo /report) /root/requests
+            diff <(printf "/report/steps/%s\n" helper packages users ssh-firewall updates web-server | sort) <(head -n 6 /root/requests | sort)
+            [ "$(tail -n +7 /root/requests)" = /report ]
             [ "$(grep -c . /root/reports)" = 1 ]
             grep -qE "^host_keys=(ssh|ecdsa)-" /root/reports
             if [ -e /etc/eeploi/first-boot.conf ]; then echo "first-boot.conf is still there"; exit 1; fi

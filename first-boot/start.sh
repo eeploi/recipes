@@ -109,8 +109,9 @@ web-server 10. Start everything
 GROUPS
 step_report() {
   local group name
+  case "$REPORT_URL" in *[?#]*) return 0 ;; esac
   while read -r group name; do [ "$name" != "$STEP" ] || break; done <<< "$STEP_GROUPS"
-  [ "$name" = "$STEP" ] || return 0
+  [ -n "$group" ] && [ "$name" = "$STEP" ] || return 0
   ! grep -qsxF "$group" "$STEP_REPORTED" || return 0
   echo "$group" >> "$STEP_REPORTED"
   curl --max-time 5 --data '' "$REPORT_URL/steps/$group" < /dev/null > /dev/null 2>&1 &

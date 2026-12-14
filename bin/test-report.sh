@@ -64,20 +64,24 @@ step=$(sed -n "/^STEP='11\. Report'$/,/^$/{s|/etc/ssh/|$tmp/ssh/|g;p;}" <<< "$re
 # first-boot/start.sh on, which sends them, in order.
 step_report=$(sed -n "/^IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true$/,/^}$/p" <<< "$rendered")
 step_lines=$(sed -n "/^STEP='Start'$/,\$p" <<< "$rendered" | grep -E '^STEP=')
-if [ -z "$report" ] || [ -z "$step" ] || ! grep -q '^step_report() {$' <<< "$step_report"; then
-  echo 'report(), step 11 or step_report() is not in the render'
+# first-boot/start.sh from there to its last EXIT trap: the output file, the DEBUG trap that sends
+# the step reports and the failure report.
+traps=$(sed -n "/^STEP='Start'$/,/^trap .* EXIT$/p" <<< "$rendered")
+if [ -z "$report" ] || [ -z "$step" ] || ! grep -q '^step_report() {$' <<< "$step_report" || ! grep -q "' DEBUG$" <<< "$traps"; then
+  echo 'report(), step 11, step_report() or the DEBUG trap is not in the render'
   exit 1
 fi
 mkdir "$tmp/ssh" "$tmp/bin"
 echo 'ssh-ed25519 AAAA' > "$tmp/ssh/ssh_host_ed25519_key.pub"
-# A fake ip that prints $tmp/ip-out, and a curl that writes its arguments to $tmp/curl-args.
+# A fake ip that prints $tmp/ip-out, and a curl that writes its arguments to $tmp/curl-args, a
+# step report's to $tmp/step-curl-args.
 cat > "$tmp/bin/ip" <<'SH'
 #!/usr/bin/env bash
 [ "$*" = '-6 -o addr show scope global' ] && cat "$T/ip-out"
 SH
 cat > "$tmp/bin/curl" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' "$@" > "$T/curl-args"
+case "$*" in */steps/*) printf '%s\n' "$@" > "$T/step-curl-args" ;; *) printf '%s\n' "$@" > "$T/curl-args" ;; esac
 PATH=${PATH#"$T/bin:"} exec curl "$@"
 SH
 chmod +x "$tmp/bin/ip" "$tmp/bin/curl"
@@ -177,14 +181,25 @@ steps_() {
   url="http://127.0.0.1:$port/report/secret-token" run_ "$1" "$2" "REPORT_EVERY=1 REPORT_FOR=30
     $3"
 }
-# got_steps GROUP...: the fake eeploi got a step report for each GROUP, in order, and no other,
-# within 3 seconds.
+# got_steps [--any] GROUP...: the fake eeploi got a step report for each GROUP, in order (with
+# --any, in any order: two sent at once may arrive swapped), and no other, within 3 seconds.
 got_steps() {
-  local want
-  want=$(printf '/report/secret-token/steps/%s\n' "$@")
-  for _ in $(seq 30); do [ "$(cat "$tmp/steps")" != "$want" ] || return 0; sleep 0.1; done
+  local want sort=cat
+  [ "$1" != --any ] || { sort='sort'; shift; }
+  want=$(printf '/report/secret-token/steps/%s\n' "$@" | $sort)
+  for _ in $(seq 30); do [ "$($sort "$tmp/steps")" != "$want" ] || return 0; sleep 0.1; done
   echo "  got: $(tr '\n' ' ' < "$tmp/steps")"
   return 1
+}
+# none_ NAME: no step report came, and none is marked sent.
+none_() {
+  sleep 1
+  if [ "$rc" -ne 0 ] || [ -n "$out" ] || [ -s "$tmp/steps" ] || [ -s "$tmp/bodies" ] || [ -s "$tmp/step-reported" ]; then
+    echo "$1: exit $rc, output, a request or a group marked sent"
+    fail=1
+  else
+    echo "$1: ok"
+  fi
 }
 
 # Every STEP of a first boot in order, each waiting for its report: the six, each once.
@@ -199,10 +214,29 @@ else
   echo 'step reports, in order: ok'
 fi
 
-# A fake eeploi that takes each step report and hangs: a group, then a report that eeploi takes on
-# its second try. Only the report's two tries print, in about a second.
+# A step report gets one try of 5 seconds at most: curl with --max-time 5, and no --retry.
+if [ "$(grep -A 1 -x -- --max-time "$tmp/step-curl-args" | tail -n 1)" != 5 ] || grep -q -- --retry "$tmp/step-curl-args"; then
+  echo "step reports, one try: curl's arguments: $(tr '\n' ' ' < "$tmp/step-curl-args")"
+  fail=1
+else
+  echo 'step reports, one try: ok'
+fi
+
+# A report URL with a query or a fragment, and an empty STEP: no step report.
+: > "$tmp/steps"
+rm -f "$tmp/step-reported"
+run_ 'step reports, a URL with a query' 200 "STEP='0. Values'; step_report; wait" || true
+none_ 'step reports, a URL with a query'
+url="http://127.0.0.1:$port/report/secret-token#x" run_ 'step reports, a URL with a fragment' 200 "STEP='0. Values'; step_report; wait" || true
+none_ 'step reports, a URL with a fragment'
+steps_ 'step reports, an empty STEP' 200 "STEP=''; step_report; wait" || true
+none_ 'step reports, an empty STEP'
+
+# A fake eeploi that takes each step report and hangs: two groups, then a report that eeploi takes
+# on its second try. Only the report's two tries print, in about a second.
 touch "$tmp/hang"
 steps_ 'step reports, eeploi hangs' '503 200' "STEP='0. Values'; step_report
+  STEP='1. Packages'; step_report
   report --data-urlencode 'host_keys=ssh-ed25519 AAAA'" || true
 if [ "$rc" -ne 0 ] || [ "$secs" -gt 3 ]; then
   echo "step reports, eeploi hangs: exit $rc after $secs seconds, not 0 within 3"
@@ -210,11 +244,45 @@ if [ "$rc" -ne 0 ] || [ "$secs" -gt 3 ]; then
 elif [ "$(grep -c '^Report: try ' <<< "$out")" -ne 2 ] || [ "$(grep -c . <<< "$out")" -ne 2 ]; then
   echo 'step reports, eeploi hangs: not just the two tries of the report in the output'
   fail=1
-elif [ "$(grep -cx 'host_keys=ssh-ed25519+AAAA' "$tmp/bodies")" -ne 2 ] || ! got_steps helper; then
-  echo 'step reports, eeploi hangs: eeploi did not get the step report and both tries'
+elif [ "$(grep -cx 'host_keys=ssh-ed25519+AAAA' "$tmp/bodies")" -ne 2 ] || ! got_steps --any helper packages; then
+  echo 'step reports, eeploi hangs: eeploi did not get both step reports and both tries'
   fail=1
 else
   echo 'step reports, eeploi hangs: ok'
+fi
+
+# The real DEBUG trap, with eeploi hanging on step reports: two steps, the second fails. One
+# failure report, with that step and its last line, the values file gone, within 3 seconds (the
+# failure report waits 1), and nothing printed but the steps' lines and the report's try.
+rm -f "$tmp/reported"
+touch "$tmp/conf"
+steps_ 'step reports, a failing step' 200 "REPORTED='$tmp/reported' FIRST_BOOT_CONF='$tmp/conf'
+  $traps
+  STEP='0. Values'
+  echo 'a line'
+  STEP='1. Packages'
+  echo 'the last line'
+  false" || true
+if [ "$rc" -ne 1 ] || [ "$secs" -gt 3 ]; then
+  echo "step reports, a failing step: exit $rc after $secs seconds, not 1 within 3"
+  fail=1
+elif [ "$(grep -c . <<< "$out")" -ne 3 ] || [ "$(grep -c '^Report: try 1, HTTP 200' <<< "$out")" -ne 1 ]; then
+  echo 'step reports, a failing step: not the two lines and one try in the output'
+  fail=1
+elif [ "$(cat "$tmp/bodies")" != 'failed=1.+Packages&error=the+last+line' ] || [ -e "$tmp/conf" ] || ! got_steps --any helper packages; then
+  echo 'step reports, a failing step: not one failure report of step 1 and its line, the values file gone, and both groups'
+  fail=1
+else
+  echo 'step reports, a failing step: ok'
+fi
+
+# No step report's curl outlives its 5 seconds: none left 6 seconds after the last one started.
+sleep 6
+if pgrep -f 'secret-token/steps/' > /dev/null; then
+  echo 'step reports, 5 seconds at most: a curl still runs'
+  fail=1
+else
+  echo 'step reports, 5 seconds at most: ok'
 fi
 rm -f "$tmp/hang"
 
