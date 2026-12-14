@@ -88,11 +88,12 @@ mkdir -p /etc/systemd/system.conf.d
 printf '[Manager]\nCtrlAltDelBurstAction=none\n' > /etc/systemd/system.conf.d/60-eeploi-ctrl-alt-del.conf
 [ "$(systemctl show -p CtrlAltDelBurstAction --value)" = none ] || systemctl daemon-reexec
 # Two login notices with nothing left to do. cloud-init's for CVE-2026-122155 asks to check the
-# provider's data: where step 0 locked root's password, the provider's password opens nothing, and
-# the user data holds no secret. first-boot/07-upgrade.sh removes it too, after its update; both go
-# once DigitalOcean's and Vultr's images ship cloud-init 26.2-0ubuntu1~26.04.3 or newer. Vultr's
-# image has a static box that cloud-init may still be running: emptied only when /etc/motd holds
-# nothing else (every line blank, or starting and ending with *).
+# provider's data. Only where step 0 locked root's password: the provider's root password then
+# opens nothing, and before step 7's update the only users are the deploy user and the owner's
+# admin user, so nothing in it needs changing. first-boot/07-upgrade.sh removes it too, after its
+# update; both go once DigitalOcean's and Vultr's images ship cloud-init 26.2-0ubuntu1~26.04.3 or
+# newer. Vultr's image has a static box saying cloud-init may still be running: emptied only when
+# /etc/motd holds nothing else (every line blank, or starting and ending with *).
 [ ! -e /etc/eeploi/root-locked ] || rm -f /etc/update-motd.d/93-cve-cloud-init
 if grep -qsF 'PLEASE NOTE' /etc/motd && grep -qsF 'Remove this message by editing /etc/motd' /etc/motd \
   && ! grep -qvE '^[*].*[*][[:space:]]*$|^[[:space:]]*$' /etc/motd; then
