@@ -47,7 +47,8 @@ done
 # What those purges left to autoremove (ModemManager's usb-modeswitch, with the Tcl it runs on), each
 # only when it goes alone, as above; again until a round purges nothing, as one may go alone only
 # once another is gone. No plain autoremove: what the image itself left to autoremove stays.
-image_left=$(LC_ALL=C comm -13 <(printf '%s\n' "$image_left_before") <(image_autoremove))
+image_left_after=$(image_autoremove)
+image_left=$(LC_ALL=C comm -13 <(printf '%s\n' "$image_left_before") <(printf '%s\n' "$image_left_after"))
 image_purged=1
 while [ "$image_purged" = 1 ]; do
   image_purged=0
