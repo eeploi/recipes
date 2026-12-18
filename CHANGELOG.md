@@ -6,6 +6,12 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.17.0
+
+### Changed
+
+- Step 0 also purges what its own purges leave to autoremove. It notes `apt-get -s autoremove` before and after purging droplet-agent, its keyring and ModemManager, and purges each package that is new on that list, only when it goes alone, again until a round purges nothing, as one may go alone only once another is gone. Each gets a line in the output; a package whose purge would take another one is kept, with a line. ModemManager left `libmbim-utils`, `libqmi-utils`, `usb-modeswitch` and `usb-modeswitch-data`, and with them `tcl`, `tcl8.6` and `libtcl8.6`, so a new server's first `apt upgrade` offered seven packages to autoremove. No plain autoremove: what the image itself left to autoremove stays, as an autoremove could take base packages on an image where a metapackage is gone. Step 0's check is unchanged: after the first boot apt can't tell these packages from the image's own (D-32).
+
 ## 0.16.1
 
 ### Fixed

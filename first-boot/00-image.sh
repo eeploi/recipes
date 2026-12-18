@@ -1,11 +1,12 @@
 # 0. The image's extras go, so every server starts the same whatever its provider's image brought
 #    (D-32: the users the image made, with cloud-init's sudo rule for them; DigitalOcean's
-#    droplet-agent, its keyring, apt source and pin; ModemManager; swap files; sysctl files no package
-#    owns; no key fingerprints of a deleted default user in cloud-init's boot. Kept: cloud-init, the
-#    network config, the provider's apt mirror and snapd (its purge takes ubuntu-server-minimal). The users deleted
-#    are recorded in /etc/eeploi/image-users. Users go only before the helper's first good run of the
-#    recipes (its state) and while there is no record: on a server eeploi set up, any user is
-#    eeploi's or the owner's).
+#    droplet-agent, its keyring, apt source and pin; ModemManager; what those purges leave to
+#    autoremove; swap files; sysctl files no package owns; no key fingerprints of a deleted default
+#    user in cloud-init's boot. Kept: cloud-init, the network config, the provider's apt mirror,
+#    snapd (its purge takes ubuntu-server-minimal) and what the image itself left to autoremove.
+#    The users deleted are recorded in /etc/eeploi/image-users. Users go only before the helper's
+#    first good run of the recipes (its state) and while there is no record: on a server eeploi set
+#    up, any user is eeploi's or the owner's).
 # D-31: a user an image brings in sudo is deleted here, before step 4 would stop on it.
 STEP='0. Clean baseline'
 image_record=/etc/eeploi/image-users
@@ -31,13 +32,35 @@ chmod 644 "$image_record"
 rm -f /etc/sudoers.d/90-cloud-init-users
 # A root agent of the provider's, and ModemManager, each only when it goes alone: a purge that
 # would take another package (a metapackage such as ubuntu-server-minimal) leaves it installed.
+image_installed() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null)" = installed ]; }
+image_alone() { [ "$(apt-get -s purge "$1" | awk '$1 == "Purg" { print $2 }')" = "$1" ]; }
+image_autoremove() { apt-get -s autoremove | awk '$1 == "Remv" || $1 == "Purg" { print $2 }' | LC_ALL=C sort; }
+image_left_before=$(image_autoremove)
 for image_pkg in droplet-agent droplet-agent-keyring modemmanager; do
-  [ "$(dpkg-query -W -f '${db:Status-Status}' "$image_pkg" 2> /dev/null)" = installed ] || continue
-  if [ "$(apt-get -s purge "$image_pkg" | awk '$1 == "Purg" { print $2 }')" = "$image_pkg" ]; then
+  image_installed "$image_pkg" || continue
+  if image_alone "$image_pkg"; then
     DEBIAN_FRONTEND=noninteractive apt-get purge -yq "$image_pkg"
   else
     echo "Kept $image_pkg: its purge would take other packages"
   fi
+done
+# What those purges left to autoremove (ModemManager's usb-modeswitch, with the Tcl it runs on), each
+# only when it goes alone, as above; again until a round purges nothing, as one may go alone only
+# once another is gone. No plain autoremove: what the image itself left to autoremove stays.
+image_left=$(LC_ALL=C comm -13 <(printf '%s\n' "$image_left_before") <(image_autoremove))
+image_purged=1
+while [ "$image_purged" = 1 ]; do
+  image_purged=0
+  for image_pkg in $image_left; do
+    image_installed "$image_pkg" || continue
+    image_alone "$image_pkg" || continue
+    DEBIAN_FRONTEND=noninteractive apt-get purge -yq "$image_pkg"
+    echo "Purged $image_pkg, left behind by step 0's purges"
+    image_purged=1
+  done
+done
+for image_pkg in $image_left; do
+  if image_installed "$image_pkg"; then echo "Kept $image_pkg: its purge would take other packages"; fi
 done
 # droplet-agent's own apt source and pin, which the package doesn't remove.
 { grep -lsE 'repos-droplet\.digitalocean\.com' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources /etc/apt/preferences.d/* || true; } | xargs -r rm -f

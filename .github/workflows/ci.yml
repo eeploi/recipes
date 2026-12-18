@@ -764,6 +764,63 @@ jobs:
             : > /etc/eeploi/image-users
             bash /tmp/check'
 
+      # D-32: what step 0's purges leave to autoremove, with stand-in packages. droplet-agent needs
+      # ci-left-b, which needs ci-left-a, so ci-left-a goes alone only in a second round; and ci-left-c,
+      # which ci-old, left to autoremove by the image, needs too. ci-left-b and ci-left-a are purged,
+      # each with a line; ci-left-c is kept, with a line, as its purge takes ci-old; ci-old stays. A run
+      # again purges and keeps nothing, and the check passes.
+      - name: clean baseline, what its purges leave behind
+        run: |
+          docker exec twice bash -euc '
+            stand_in() {
+              mkdir -p /tmp/debs/$1/DEBIAN
+              printf "Package: %s\nVersion: 1.0\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: a stand-in\n" $1 > /tmp/debs/$1/DEBIAN/control
+              if [ -n "${2:-}" ]; then echo "Depends: $2" >> /tmp/debs/$1/DEBIAN/control; fi
+              dpkg-deb -b --root-owner-group /tmp/debs/$1 /tmp/debs/$1.deb > /dev/null
+            }
+            stand_in droplet-agent "ci-left-b, ci-left-c"
+            stand_in ci-left-b ci-left-a
+            stand_in ci-left-a
+            stand_in ci-left-c
+            stand_in ci-old ci-left-c
+            dpkg -i /tmp/debs/*.deb > /dev/null
+            apt-mark auto ci-left-a ci-left-b ci-left-c ci-old > /dev/null
+            installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
+            bin/render.sh --step first-boot/00-image.sh > /tmp/step
+            bin/render.sh --check first-boot/00-image.sh > /tmp/check
+            bash /tmp/step > /tmp/out
+            lines=$(grep -E "^(Purged|Kept) " /tmp/out | cut -d" " -f1,2 | paste -sd" ")
+            [ "$lines" = "Purged ci-left-b, Purged ci-left-a, Kept ci-left-c:" ] || { cat /tmp/out; echo "not the lines expected"; exit 1; }
+            grep -qx "Purged ci-left-a, left behind by step 0.s purges" /tmp/out
+            grep -qx "Kept ci-left-c: its purge would take other packages" /tmp/out
+            for pkg in droplet-agent ci-left-b ci-left-a; do if installed $pkg; then echo "$pkg is installed"; exit 1; fi; done
+            for pkg in ci-left-c ci-old; do installed $pkg || { echo "$pkg is gone"; exit 1; }; done
+            bash /tmp/step > /tmp/out
+            if grep -E "^(Purged|Kept) " /tmp/out; then echo "a run again purged or kept a package"; exit 1; fi
+            for pkg in ci-left-c ci-old; do installed $pkg || { echo "$pkg is gone after a run again"; exit 1; }; done
+            bash /tmp/check
+            dpkg --purge ci-old ci-left-c > /dev/null
+            rm -r /tmp/debs'
+
+      # D-32: Ubuntu's ModemManager, with what it recommends, in a container of its own: step 0
+      # purges it and what that leaves to autoremove, each with a line, so apt has nothing more to
+      # autoremove than before.
+      - name: clean baseline, ModemManager's leftovers
+        run: |
+          docker run --rm -v "$PWD:/recipes:ro" -w /recipes twice bash -euc '
+            apt-get update -q > /dev/null
+            DEBIAN_FRONTEND=noninteractive apt-get install -yq modemmanager > /dev/null
+            left() { apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort; }
+            left > /tmp/before
+            mkdir -p /etc/eeploi
+            bin/render.sh --step first-boot/00-image.sh > /tmp/step
+            bash /tmp/step > /tmp/out
+            grep -E "^(Purged|Kept) " /tmp/out || { cat /tmp/out; echo "no package purged"; exit 1; }
+            if [ "$(dpkg-query -W -f "\${db:Status-Status}" modemmanager 2> /dev/null)" = installed ]; then echo "modemmanager is installed"; exit 1; fi
+            left > /tmp/after
+            if LC_ALL=C comm -13 /tmp/before /tmp/after | grep .; then echo "left to autoremove, above"; exit 1; fi
+            if grep "^Kept " /tmp/out; then echo "kept, above"; exit 1; fi'
+
       # cloud-init after AppArmor (D-29: canonical/cloud-init#7210): the check fails with another
       # line in the drop-in, another owner, another mode, and a link to the same lines; after each,
       # the step puts it right again. Without the drop-in loaded, Ubuntu's own unit is not after
