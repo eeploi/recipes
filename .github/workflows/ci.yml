@@ -789,10 +789,10 @@ jobs:
             bin/render.sh --step first-boot/00-image.sh > /tmp/step
             bin/render.sh --check first-boot/00-image.sh > /tmp/check
             bash /tmp/step > /tmp/out
-            lines=$(grep -E "^(Purged|Kept) " /tmp/out | cut -d" " -f1,2 | paste -sd" ")
-            [ "$lines" = "Purged ci-left-b, Purged ci-left-a, Kept ci-left-c:" ] || { cat /tmp/out; echo "not the lines expected"; exit 1; }
-            grep -qx "Purged ci-left-a, left behind by step 0.s purges" /tmp/out
-            grep -qx "Kept ci-left-c: its purge would take other packages" /tmp/out
+            expected="Purged ci-left-b, left behind by step 0'"'"'s purges
+          Purged ci-left-a, left behind by step 0'"'"'s purges
+          Kept ci-left-c: its purge would take other packages"
+            [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "$expected" ] || { cat /tmp/out; echo "not the lines expected"; exit 1; }
             for pkg in droplet-agent ci-left-b ci-left-a; do if installed $pkg; then echo "$pkg is installed"; exit 1; fi; done
             for pkg in ci-left-c ci-old; do installed $pkg || { echo "$pkg is gone"; exit 1; }; done
             bash /tmp/step > /tmp/out
@@ -811,12 +811,13 @@ jobs:
             apt-get update -q > /dev/null
             DEBIAN_FRONTEND=noninteractive apt-get install -yq modemmanager > /dev/null
             left() { apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort; }
+            installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
             left > /tmp/before
             mkdir -p /etc/eeploi
             bin/render.sh --step first-boot/00-image.sh > /tmp/step
             bash /tmp/step > /tmp/out
             grep -E "^(Purged|Kept) " /tmp/out || { cat /tmp/out; echo "no package purged"; exit 1; }
-            if [ "$(dpkg-query -W -f "\${db:Status-Status}" modemmanager 2> /dev/null)" = installed ]; then echo "modemmanager is installed"; exit 1; fi
+            if installed modemmanager; then echo "modemmanager is installed"; exit 1; fi
             left > /tmp/after
             if LC_ALL=C comm -13 /tmp/before /tmp/after | grep .; then echo "left to autoremove, above"; exit 1; fi
             if grep "^Kept " /tmp/out; then echo "kept, above"; exit 1; fi'
