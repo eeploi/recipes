@@ -16,9 +16,16 @@ fi
 # D-27: the line is in Ubuntu's nginx.conf, which an nginx update keeps.
 grep -qE '^[[:space:]]*server_tokens off;' /etc/nginx/nginx.conf || { echo 'nginx.conf does not turn server_tokens off' >&2; exit 1; }
 # nginx -t below fails when nginx can't read its config.
-config=$(nginx -T 2> /dev/null | sed 's/#.*//') || true
+dump=$(nginx -T 2> /dev/null) || true
+config=$(printf '%s\n' "$dump" | sed 's/#.*//')
 if grep -qiE "(^|[;{}])[[:space:]]*server_tokens[[:space:]]+[\"']?(on|build)[\"']?[[:space:]]*;" <<< "$config"; then
   echo 'nginx turns server_tokens on again' >&2; exit 1
 fi
 # nginx accepts its config. D-11: nginx -t reads the config on disk.
 nginx -t
+# Request bodies up to 16 MB on every site: nginx reads eeploi-uploads.conf, in http {}, where nginx
+# -t above refuses a second client_max_body_size. A server block may set its own.
+if ! grep -qxF '# configuration file /etc/nginx/conf.d/eeploi-uploads.conf:' <<< "$dump" \
+  || ! grep -qxF 'client_max_body_size 16m;' /etc/nginx/conf.d/eeploi-uploads.conf; then
+  echo 'nginx does not read client_max_body_size 16m from eeploi-uploads.conf' >&2; exit 1
+fi

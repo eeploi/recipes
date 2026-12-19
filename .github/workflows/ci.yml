@@ -609,7 +609,9 @@ jobs:
       # site and a changed catch-all included, and nginx running. A copy left aside by a run that was
       # cut off is what comes back. When nginx doesn't reload, the config comes back too. Then, with
       # the broken file gone, the step and its check pass again; the check fails with a copy left.
-      # An nginx.conf without a server_tokens line gets one at the top of http {}.
+      # An nginx.conf without a server_tokens line gets one at the top of http {}. With a
+      # client_max_body_size of nginx.conf's own in http {}, nginx refuses eeploi-uploads.conf: the
+      # step fails, /etc as it was, the file gone again.
       - name: nginx, a refused config
         run: |
           docker exec twice bash -euc '
@@ -655,6 +657,13 @@ jobs:
             if bash /tmp/check-08 2> /tmp/out-08; then echo "08 check passed with a copy left aside"; exit 1; fi
             grep -qxF "an old nginx config is left aside (/etc/nginx/eeploi.prev)" /tmp/out-08
             rmdir /etc/nginx/eeploi.prev
+            bash /tmp/check-08
+            rm /etc/nginx/conf.d/eeploi-uploads.conf
+            cp /etc/nginx/nginx.conf /tmp/nginx.conf
+            sed -i -E "0,/^http[[:space:]]*[{]/s//&\n\tclient_max_body_size 1m;/" /etc/nginx/nginx.conf
+            refused "client_max_body_size in nginx.conf" "nginx refuses its config, it is as it was"
+            cp /tmp/nginx.conf /etc/nginx/nginx.conf
+            bash /tmp/step
             bash /tmp/check-08
             systemctl is-active nginx'
 
@@ -1229,8 +1238,8 @@ jobs:
 
       # PHP-FPM's stock [www] pool listens on a socket only root may open, and step 2's check passes.
       # Then it fails, with its own message, on each [www] setting turned back (pm static: with two
-      # workers, dynamic is no valid pool) and on expose_php or session upload progress on again in a
-      # later conf.d file.
+      # workers, dynamic is no valid pool), and on expose_php or session upload progress on again, or
+      # another post_max_size or upload_max_filesize, in a later conf.d file.
       - name: server, the PHP check
         run: |
           docker exec server bash -euc '
@@ -1253,6 +1262,8 @@ jobs:
             sed -i "s/^listen.mode = .*/listen.mode = 0660/" "$www"; fails "mode 0660" "not listen.mode = 0600"
             echo "expose_php = On" > "/etc/php/$v/fpm/conf.d/99-zzz.ini"; fails "expose_php on" "expose_php is not off"
             echo "session.upload_progress.enabled = 1" > "/etc/php/$v/fpm/conf.d/99-zzz.ini"; fails "upload progress on" "upload_progress.enabled is not off"
+            echo "post_max_size = 8M" > "/etc/php/$v/fpm/conf.d/99-zzz.ini"; fails "post_max_size 8M" "post_max_size is not 16M"
+            echo "upload_max_filesize = 2M" > "/etc/php/$v/fpm/conf.d/99-zzz.ini"; fails "upload_max_filesize 2M" "upload_max_filesize is not 16M"
             bash /root/php-check'
 
       # With a PHP from packages.sury.org, unattended-upgrades allows that source by the name apt
@@ -1275,7 +1286,9 @@ jobs:
       # with its own message, with the catch-all off, not the default server, without
       # ssl_reject_handshake, with a certificate in it, or with the old key or certificate back; with
       # Ubuntu's server_tokens line back in nginx.conf, or a server block that turns it on again (in
-      # any case), not with one in a comment.
+      # any case), not with one in a comment; with a second client_max_body_size in http {}, or
+      # without 16m in eeploi-uploads.conf (another value, the line in a comment, no file), not with
+      # another value in a server block.
       # The real IP check fails without the header line, without a range, or with a line nginx refuses.
       - name: server, the nginx catch-all
         run: |
@@ -1308,6 +1321,14 @@ jobs:
             printf "server {\n    listen 8099;\n    server_tokens on;\n}\n" > "$t"; fails "a server block with server_tokens on" "turns server_tokens on again"
             printf "server {\n    listen 8099;\n    server_tokens BUILD;\n}\n" > "$t"; fails "server_tokens BUILD" "turns server_tokens on again"
             printf "# server_tokens on;\n" > "$t"; bash /root/nginx-check; rm "$t"
+            sed -i -E "0,/^http[[:space:]]*[{]/s//&\n\tclient_max_body_size 1m;/" "$n"; fails "a second one in http {}" "test failed"
+            printf "server {\n    listen 8099;\n    client_max_body_size 64m;\n}\n" > "$t"; bash /root/nginx-check; rm "$t"
+            u=/etc/nginx/conf.d/eeploi-uploads.conf
+            cp "$u" /root/eeploi-uploads.conf
+            saved=/root/eeploi-uploads.conf target=$u
+            sed -i "s/16m/1m/" "$u"; fails "1m" "from eeploi-uploads.conf"
+            sed -i "s/^/# /" "$u"; fails "the line in a comment" "from eeploi-uploads.conf"
+            rm "$u"; fails "no eeploi-uploads.conf" "from eeploi-uploads.conf"
             bash /root/nginx-check
             bin/render.sh --check stack/08-real-ip.sh > /root/real-ip-check
             bash /root/real-ip-check

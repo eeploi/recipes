@@ -16,11 +16,12 @@ www=$(awk '/NOTICE: \[/ { in_www = /NOTICE: \[www\]$/; next } in_www { sub(/.*NO
 for setting in 'pm = ondemand' 'pm.max_children = 2' 'listen.owner = root' 'listen.group = root' 'listen.mode = 0600'; do
   grep -qxF "$setting" <<< "$www" || { echo "php-fpm [www]: not $setting" >&2; exit 1; }
 done
-# PHP-FPM sends no X-Powered-By header and keeps no upload progress in the session: the values PHP
-# reads from FPM's own php.ini and conf.d, after every ini file. A setting PHP doesn't know fails.
+# PHP-FPM sends no X-Powered-By header, keeps no upload progress in the session and takes uploads
+# up to 16 MB: the values PHP reads from FPM's own php.ini and conf.d, after every ini file. A
+# setting PHP doesn't know fails. A value PHP takes as false ("" or "0") shows as off.
 # shellcheck disable=SC2016 # the $ is PHP's
 fpm_ini() { PHP_INI_SCAN_DIR=/etc/php/$PHP/fpm/conf.d "php$PHP" -c "/etc/php/$PHP/fpm/php.ini" \
-  -r '$v = ini_get($argv[1]); echo $v === false ? "unknown" : ($v ? "on" : "off");' -- "$1"; }
-for key in expose_php session.upload_progress.enabled; do
-  [ "$(fpm_ini "$key")" = off ] || { echo "php-fpm: $key is not off" >&2; exit 1; }
+  -r '$v = ini_get($argv[1]); echo $v === false ? "unknown" : ($v ?: "off");' -- "$1"; }
+for setting in expose_php=off session.upload_progress.enabled=off post_max_size=16M upload_max_filesize=16M; do
+  [ "$(fpm_ini "${setting%=*}")" = "${setting#*=}" ] || { echo "php-fpm: ${setting%=*} is not ${setting#*=}" >&2; exit 1; }
 done
