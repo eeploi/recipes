@@ -22,3 +22,11 @@ if grep -qiE "(^|[;{}])[[:space:]]*server_tokens[[:space:]]+[\"']?(on|build)[\"'
 fi
 # nginx accepts its config. D-11: nginx -t reads the config on disk.
 nginx -t
+# Request bodies up to 16 MB on every site: nginx reads eeploi-uploads.conf (nginx -T prints each
+# file after its "# configuration file" line), in http {}, where nginx -t above refuses a second
+# client_max_body_size. A server block may set its own.
+awk -v file='# configuration file /etc/nginx/conf.d/eeploi-uploads.conf:' '
+  /^# configuration file / { in_file = ($0 == file); next }
+  in_file && $0 == "client_max_body_size 16m;" { found = 1 }
+  END { exit !found }' < <(nginx -T 2> /dev/null) \
+  || { echo 'nginx does not read client_max_body_size 16m from eeploi-uploads.conf' >&2; exit 1; }

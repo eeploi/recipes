@@ -1,4 +1,5 @@
-# 2. Deploy user, SSH key only; PHP-FPM's stock pool closed, no PHP version in a header
+# 2. Deploy user, SSH key only; PHP-FPM's stock pool closed, no PHP version in a header, uploads up
+#    to 16 MB
 STEP='2. Deploy user'
 # The user, only when it does not exist yet; its password locked either way: it logs in with a key only.
 id "$DEPLOY_USER" > /dev/null 2>&1 || useradd -m -s /bin/bash "$DEPLOY_USER"
@@ -32,9 +33,11 @@ sed -i -e 's/^pm = .*/pm = ondemand/' -e 's/^pm\.max_children = .*/pm.max_childr
   -e 's/^;\?listen\.owner = .*/listen.owner = root/' -e 's/^;\?listen\.group = .*/listen.group = root/' \
   -e 's/^;\?listen\.mode = .*/listen.mode = 0600/' /etc/php/$PHP/fpm/pool.d/www.conf
 # No X-Powered-By header with the PHP version, and no upload progress in the session: Laravel
-# doesn't use it, and PHP advises it off for CVE-2026-115560. A file of its own: eeploi-helper
-# rewrites 90-eeploi.ini.
-printf '; Written by eeploi at first boot.\nexpose_php = Off\nsession.upload_progress.enabled = 0\n' > /etc/php/$PHP/fpm/conf.d/80-eeploi-server.ini
+# doesn't use it, and PHP advises it off for CVE-2026-115560. Uploads up to 16 MB, a request and
+# each file, as nginx takes them (step 8); memory_limit stays PHP's. A file of its own:
+# eeploi-helper rewrites 90-eeploi.ini.
+printf '%s\n' '; Written by eeploi at first boot.' 'expose_php = Off' 'session.upload_progress.enabled = 0' \
+  'post_max_size = 16M' 'upload_max_filesize = 16M' > /etc/php/$PHP/fpm/conf.d/80-eeploi-server.ini
 # The pools share one OPcache: a site runs another's cached script only if it may read the file.
 printf '; Written by eeploi at first boot; eeploi-helper (php-pool-write) keeps it.\nopcache.validate_permission = 1\n' > /etc/php/$PHP/fpm/conf.d/90-eeploi.ini
 # Only root and the deploy user get a crontab or an at job: a site's schedule goes through eeploi
