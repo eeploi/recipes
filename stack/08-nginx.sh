@@ -64,8 +64,8 @@ fastcgi_buffers 16 16k;
 NGINX
 # Request bodies up to 16 MB on every site: a phone photo and the rest of its form, above Livewire's
 # 12 MB a file. A larger one gets a 413 before PHP reads it; PHP's limits are the same (step 2).
-# nginx refuses a second one in http {}: where nginx.conf sets one, nginx -t below fails and the old
-# config comes back.
+# nginx refuses a second one in http {}: where http {} already sets one (nginx.conf or another conf.d
+# file), nginx -t below fails and the old config comes back.
 cat > /etc/nginx/conf.d/eeploi-uploads.conf <<'NGINX'
 client_max_body_size 16m;
 NGINX

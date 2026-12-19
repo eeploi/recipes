@@ -22,9 +22,6 @@ done
 # shellcheck disable=SC2016 # the $ is PHP's
 fpm_ini() { PHP_INI_SCAN_DIR=/etc/php/$PHP/fpm/conf.d "php$PHP" -c "/etc/php/$PHP/fpm/php.ini" \
   -r '$v = ini_get($argv[1]); echo $v === false ? "unknown" : ($v ?: "off");' -- "$1"; }
-for key in expose_php session.upload_progress.enabled; do
-  [ "$(fpm_ini "$key")" = off ] || { echo "php-fpm: $key is not off" >&2; exit 1; }
-done
-for key in post_max_size upload_max_filesize; do
-  [ "$(fpm_ini "$key")" = 16M ] || { echo "php-fpm: $key is not 16M" >&2; exit 1; }
+for setting in expose_php=off session.upload_progress.enabled=off post_max_size=16M upload_max_filesize=16M; do
+  [ "$(fpm_ini "${setting%=*}")" = "${setting#*=}" ] || { echo "php-fpm: ${setting%=*} is not ${setting#*=}" >&2; exit 1; }
 done

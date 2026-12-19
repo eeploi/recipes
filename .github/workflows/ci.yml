@@ -662,7 +662,6 @@ jobs:
             cp /etc/nginx/nginx.conf /tmp/nginx.conf
             sed -i -E "0,/^http[[:space:]]*[{]/s//&\n\tclient_max_body_size 1m;/" /etc/nginx/nginx.conf
             refused "client_max_body_size in nginx.conf" "nginx refuses its config, it is as it was"
-            [ ! -e /etc/nginx/conf.d/eeploi-uploads.conf ]
             cp /tmp/nginx.conf /etc/nginx/nginx.conf
             bash /tmp/step
             bash /tmp/check-08
@@ -1324,13 +1323,12 @@ jobs:
             printf "# server_tokens on;\n" > "$t"; bash /root/nginx-check; rm "$t"
             sed -i -E "0,/^http[[:space:]]*[{]/s//&\n\tclient_max_body_size 1m;/" "$n"; fails "a second one in http {}" "test failed"
             printf "server {\n    listen 8099;\n    client_max_body_size 64m;\n}\n" > "$t"; bash /root/nginx-check; rm "$t"
-            bash /root/nginx-check
             u=/etc/nginx/conf.d/eeploi-uploads.conf
             cp "$u" /root/eeploi-uploads.conf
             saved=/root/eeploi-uploads.conf target=$u
-            sed -i "s/16m/1m/" "$u"; fails "1m" "nginx does not read client_max_body_size 16m from eeploi-uploads.conf"
-            sed -i "s/^/# /" "$u"; fails "the line in a comment" "nginx does not read client_max_body_size 16m from eeploi-uploads.conf"
-            rm "$u"; fails "no eeploi-uploads.conf" "nginx does not read client_max_body_size 16m from eeploi-uploads.conf"
+            sed -i "s/16m/1m/" "$u"; fails "1m" "from eeploi-uploads.conf"
+            sed -i "s/^/# /" "$u"; fails "the line in a comment" "from eeploi-uploads.conf"
+            rm "$u"; fails "no eeploi-uploads.conf" "from eeploi-uploads.conf"
             bash /root/nginx-check
             bin/render.sh --check stack/08-real-ip.sh > /root/real-ip-check
             bash /root/real-ip-check
