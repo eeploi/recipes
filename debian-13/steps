@@ -1,0 +1,22 @@
+# The steps of the release for Debian 13, in order, after the user data (bootstrap). eeploi-helper
+# runs them all at a first boot, and only the always ones on a live server (markers).
+stack/start.sh
+stack/values.sh
+first-boot/start.sh
+stack/00-apt-retries.sh
+first-boot/00-image.sh
+first-boot/00-swap.sh
+debian-13/01-packages.sh
+stack/02-deploy-user.sh
+stack/03-sudo.sh
+stack/04-ssh.sh
+first-boot/04-admin-user.sh
+stack/05-firewall.sh
+stack/06-fail2ban.sh
+stack/06-fail2ban-trusted.sh
+stack/07-updates.sh
+first-boot/07-upgrade.sh
+stack/08-real-ip.sh
+stack/08-nginx.sh
+stack/09-logs.sh
+stack/10-start.sh

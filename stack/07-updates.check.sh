@@ -1,13 +1,21 @@
 apt_config=$(apt-config dump)
 # apt runs the security updates.
 grep -qxF 'APT::Periodic::Unattended-Upgrade "1";' <<< "$apt_config"
-# Security updates only (Ubuntu's and Ubuntu Pro's), Ubuntu's own list cleared, and each project's
-# own source exactly where step 1 added it (D-6, D-35); no origin pattern.
+# Security updates only (Ubuntu's and Ubuntu Pro's by origin, Debian's by its one pattern), the OS's
+# own list and patterns cleared, and each project's own source exactly where step 1 added it (D-6,
+# D-35); no other origin pattern.
 # shellcheck disable=SC2016 # the ${} is apt's
-origins='Unattended-Upgrade::Allowed-Origins:: "${distro_id}:${distro_codename}-security";
+case "$ID" in
+  debian)
+    patterns='Unattended-Upgrade::Origins-Pattern:: "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";'
+    origins='' ;;
+  *)
+    patterns=''
+    origins='Unattended-Upgrade::Allowed-Origins:: "${distro_id}:${distro_codename}-security";
 Unattended-Upgrade::Allowed-Origins:: "${distro_id}ESMApps:${distro_codename}-apps-security";
-Unattended-Upgrade::Allowed-Origins:: "${distro_id}ESM:${distro_codename}-infra-security";'
-origin() { [ ! -f "/etc/apt/sources.list.d/$1.sources" ] || origins+=$'\n'"Unattended-Upgrade::Allowed-Origins:: \"$2\";"; }
+Unattended-Upgrade::Allowed-Origins:: "${distro_id}ESM:${distro_codename}-infra-security";' ;;
+esac
+origin() { [ ! -f "/etc/apt/sources.list.d/$1.sources" ] || origins+="${origins:+$'\n'}Unattended-Upgrade::Allowed-Origins:: \"$2\";"; }
 # shellcheck disable=SC2016 # the ${} is apt's
 {
   origin sury-php 'deb.sury.org:${distro_codename}'
@@ -18,10 +26,9 @@ origin() { [ ! -f "/etc/apt/sources.list.d/$1.sources" ] || origins+=$'\n'"Unatt
   origin mysql 'MySQL:'
   origin pgdg 'apt.postgresql.org:${distro_codename}-pgdg'
 }
-[ "$(grep '^Unattended-Upgrade::Allowed-Origins:: ' <<< "$apt_config")" = "$origins" ] \
-  || { echo 'unattended-upgrades: not the origins eeploi sets' >&2; exit 1; }
-if grep '^Unattended-Upgrade::Origins-Pattern:: ' <<< "$apt_config" >/dev/null; then
-  echo 'unattended-upgrades: an origin pattern is set' >&2; exit 1
+if [ "$(grep '^Unattended-Upgrade::Allowed-Origins:: ' <<< "$apt_config")" != "$origins" ] \
+  || [ "$(grep '^Unattended-Upgrade::Origins-Pattern:: ' <<< "$apt_config")" != "$patterns" ]; then
+  echo 'unattended-upgrades: not the origins eeploi sets' >&2; exit 1
 fi
 # A package update keeps the config files eeploi changed.
 for option in --force-confdef --force-confold; do

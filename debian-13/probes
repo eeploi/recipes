@@ -1,0 +1,14 @@
+# The probes for Debian 13, in the order a report shows them. PROBES.md.
+# D-16: one per piece of software, reading what the software itself reads.
+stack/04-ssh.probe.sh
+stack/05-ufw.probe.sh
+stack/06-fail2ban.probe.sh
+stack/07-apt.probe.sh
+stack/07-kernel.probe.sh
+stack/07-needrestart.probe.sh
+stack/08-nginx.probe.sh
+debian-13/01-php-fpm.probe.sh
+debian-13/01-postgresql.probe.sh
+debian-13/01-mysql.probe.sh
+debian-13/01-redis.probe.sh
+debian-13/01-versions.probe.sh

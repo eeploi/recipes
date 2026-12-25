@@ -1,10 +1,12 @@
 # 7. Security updates only (and each project's own source), services restarted after one, SCTP, RDS and TIPC
 # blocked, no ICMP redirects, martians logged, BBR, no restart by Ctrl+Alt+Del, two login notices gone
 STEP='7. Updates and kernel hardening'
-# apt.conf lists add up: #clear empties Ubuntu's list of origins (50unattended-upgrades, which has the
-# release pocket in it too) and any origin pattern, so security updates only is what is set: Ubuntu's
-# security pocket and Ubuntu Pro's two security pockets (ESM), which do nothing on a server without
-# Pro and bring universe's security fixes on one with it.
+# apt.conf lists add up: #clear empties the OS's own list of origins and its patterns
+# (50unattended-upgrades, which has the release in it too), so security updates only is what is set.
+# Ubuntu: its security pocket and Ubuntu Pro's two security pockets (ESM), which do nothing on a
+# server without Pro and bring universe's security fixes on one with it, each by origin and suite.
+# Debian: its security archive, by a pattern of origin, codename and label, as its suite names the
+# release by rank (stable-security), which becomes oldstable-security when the next one comes out.
 # D-6: each project's own source step 1 adds gets every update too (D-35: within the major its
 # channel, package name or pin holds): a deliberate exception to security updates only. None of
 # them has a security channel of its own, and their security fixes come as point releases. Each by
@@ -13,16 +15,26 @@ STEP='7. Updates and kernel hardening'
 origin() { [ ! -f "/etc/apt/sources.list.d/$1.sources" ] || printf 'Unattended-Upgrade::Allowed-Origins { "%s"; };\n' "$2"; }
 # shellcheck disable=SC2016 # the ${} is apt's
 {
-  cat <<'APT'
-#clear Unattended-Upgrade::Allowed-Origins;
-#clear Unattended-Upgrade::Origins-Pattern;
+  printf '%s\n' '#clear Unattended-Upgrade::Allowed-Origins;' '#clear Unattended-Upgrade::Origins-Pattern;'
+  case "$ID" in
+    debian)
+      cat <<'APT'
+Unattended-Upgrade::Origins-Pattern {
+  "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+};
+APT
+      ;;
+    *)
+      cat <<'APT'
 Unattended-Upgrade::Allowed-Origins {
   "${distro_id}:${distro_codename}-security";
   "${distro_id}ESMApps:${distro_codename}-apps-security";
   "${distro_id}ESM:${distro_codename}-infra-security";
 };
-Unattended-Upgrade::Automatic-Reboot "false";
 APT
+      ;;
+  esac
+  echo 'Unattended-Upgrade::Automatic-Reboot "false";'
   origin sury-php 'deb.sury.org:${distro_codename}'
   origin nginx 'nginx:stable'
   origin nodesource '. nodistro:nodistro'

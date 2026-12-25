@@ -85,11 +85,17 @@ npm=$(npm --version)
 # eeploi's addresses (bin/render.sh), in the ignore list of every jail, never show either.
 secrets=(--secret PLANTED --secret 203.0.113.7 --secret 203.0.113.10 --secret 2001:db8::10)
 args=("${secrets[@]}")
+# The OS's own security updates, as step 7 sets them: Ubuntu's by origin, Debian's by its pattern.
+# shellcheck disable=SC2016,SC1091 # the ${} is apt's; os-release is the server's
+case "$(. /etc/os-release && echo "$ID")" in
+  debian) apt_security='apt:^origin-pattern origin=Debian,codename=[$][{]distro_codename[}]-security,label=Debian-Security$' ;;
+  *) apt_security='apt:^allowed-origin [$][{]distro_id[}]:[$][{]distro_codename[}]-security$' ;;
+esac
 # shellcheck disable=SC2016 # the ${} is apt's
 for expect in 'ssh:^port 10022$' 'ssh:^permitrootlogin no$' 'ssh:^passwordauthentication no$' 'ssh:^allowgroups deploy$' 'ssh:^allowgroups sudo$' 'ssh:^allowgroups eeploi-ssh$' \
   'ufw:^status active$' 'ufw:^rule 10022/tcp ALLOW IN Anywhere$' 'ufw:^rule 8082/tcp ALLOW IN Anywhere$' \
   'fail2ban:^running yes$' 'fail2ban:^jail sshd banned 1 total-banned 1 ' 'fail2ban:^jail recidive banned ' \
-  'apt:^dpkg-option --force-confold$' 'apt:^allowed-origin [$][{]distro_id[}]:[$][{]distro_codename[}]-security$' \
+  'apt:^dpkg-option --force-confold$' "$apt_security" \
   'apt:^updates [0-9]+$' 'apt:^security-updates [0-9]+$' \
   'kernel:^module sctp blocked not-loaded$' 'kernel:^sysctl net[.]ipv4[.]conf[.][*][.]send_redirects 0$' \
   'nginx:^server [0-9]+ ssl_reject_handshake on$' 'nginx:^server [0-9]+ listen 443 ssl default_server$' \

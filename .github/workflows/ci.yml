@@ -36,6 +36,8 @@ jobs:
         target: &targets
           - os: ubuntu-26.04
             image: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+          - os: debian-13
+            image: debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     env:
       RECIPES_OS: ${{ matrix.target.os }}
       OS_IMAGE: ${{ matrix.target.image }}
@@ -903,9 +905,11 @@ jobs:
       # line in the drop-in, another owner, another mode, and a link to the same lines; after each,
       # the step puts it right again. Without the drop-in loaded, Ubuntu's own unit is not after
       # apparmor.service, and the check's last test fails (run alone, as its first ones fail
-      # first). A container can't reproduce the race.
+      # first). A container can't reproduce the race. An OS folder without the step (D-29 is
+      # Ubuntu 26.04's) skips this.
       - name: cloud-init after AppArmor, its check
         run: |
+          [ -f "$RECIPES_OS/00-cloud-init.sh" ] || { echo "$RECIPES_OS has no cloud-init step"; exit 0; }
           docker exec twice bash -euc '
             dropin=/etc/systemd/system/cloud-init-local.service.d/10-after-apparmor.conf
             bin/render.sh --step "$RECIPES_OS/00-cloud-init.sh" > /tmp/step
@@ -1365,7 +1369,9 @@ jobs:
       # D-6: unattended-upgrades takes every update of each project's own source step 1 added, by
       # its own matching (unattended-upgrades' is_allowed_origin, with its allowed origins): the
       # version installed of nginx, PHP-FPM, Node.js, Redis and the database is from an origin it
-      # allows, at that source's site. No other database's source is there.
+      # allows, at that source's site. No other database's source is there. The OS's own archive, as
+      # the container's sources have it: its security archive is allowed (Ubuntu's by origin and
+      # suite, Debian's by its pattern), the rest of it (the release, updates, backports) is not.
       - name: server, the sources in unattended-upgrades
         run: |
           docker exec server bash -euc '
@@ -1390,6 +1396,18 @@ jobs:
               ok = bool(origins) and all(uu.is_allowed_origin(o, allowed) for o in origins)
               print(name, site, [(o.origin, o.archive) for o in origins], "allowed" if ok else "NOT allowed")
               failed |= not ok
+          security = 0
+          for f in cache._cache.file_list:
+              if f.origin not in ("Ubuntu", "Debian") or f.index_type != "Debian Package Index":
+                  continue
+              is_security = f.archive.endswith("-security") or f.codename.endswith("-security")
+              ok = uu.is_allowed_origin(f, allowed)
+              print(f.origin, f.label, f.archive, f.codename, f.component, "allowed" if ok else "not allowed")
+              security += is_security
+              failed |= ok != is_security
+          if not security:
+              print("no security archive of the OS in the sources")
+              failed = True
           sys.exit(1 if failed else 0)
           PY
           '
@@ -1494,9 +1512,45 @@ jobs:
       - name: server, server-report in the summary
         if: ${{ !cancelled() }}
         run: |
-          { echo "## server-report, $RENDER_DATABASE (with the test's planted secrets and banned IP)"; echo; echo '```json'
+          { echo "## server-report, $RECIPES_OS, $RENDER_DATABASE (with the test's planted secrets and banned IP)"; echo; echo '```json'
             docker exec server python3 -m json.tool /root/server-report.json || echo '(no report: the test above stopped before it)'
             echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # What may differ between the OSes, for a look: a report, never a gate. The package count;
+      # the homes' modes and login.defs; how sshd starts; fail2ban's version, ban action and how its
+      # sshd jail reads logs, whether its filter sees a failed login in the journal, and whether a
+      # ban reaches the firewall; the sysctl and login notice files the OS ships; unattended-upgrades'
+      # own reading of its origins, in a dry run.
+      - name: server, OS notes
+        if: matrix.database == 'mariadb-server'
+        continue-on-error: true
+        run: |
+          docker exec server bash -uc '
+            . /etc/os-release
+            echo "## OS notes, $PRETTY_NAME"
+            echo
+            echo "- Packages installed: $(dpkg-query -W -f "\${db:Status-Abbrev}\n" | grep -c "^ii")"
+            echo "- Homes: $(stat -c "%n %a" /home/* | paste -sd, -); login.defs: $(grep -E "^(HOME_MODE|UMASK|USERGROUPS_ENAB)[[:space:]]" /etc/login.defs | tr -s " \t" " " | paste -sd, -)"
+            echo "- $(ssh -V 2>&1); ssh.socket $(systemctl is-enabled ssh.socket 2>&1), ssh.service $(systemctl is-enabled ssh.service 2>&1); socket generator: $(ls /usr/lib/systemd/system-generators | grep -i ssh || echo none); ssh.socket.d: $(ls /etc/systemd/system/ssh.socket.d 2> /dev/null || echo none)"
+            echo "- fail2ban $(fail2ban-client version 2>&1); sshd actions: $(fail2ban-client get sshd actions 2>&1 | tail -n +2 | paste -sd" " -); journalmatch: $(fail2ban-client get sshd journalmatch 2>&1 | paste -sd" " -); logpath: $(fail2ban-client get sshd logpath 2>&1 | tail -n +2 | paste -sd" " -)"
+            ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i /root/ci-key -p 10022 nosuchuser@127.0.0.1 true 2> /dev/null
+            sleep 3
+            echo "- A failed login, as the sshd filter reads the journal of ssh.service: $(fail2ban-regex "systemd-journal[journalmatch=_SYSTEMD_UNIT=ssh.service]" sshd 2>&1 | grep -E "^(Lines|Failregex):" | paste -sd" " -)"
+            fail2ban-client set sshd banip 198.51.100.99 > /dev/null; sleep 2
+            where=""; nft list ruleset 2> /dev/null | grep -q "198[.]51[.]100[.]99" && where="nftables "
+            iptables-save 2> /dev/null | grep -q "198[.]51[.]100[.]99" && where="${where}iptables"
+            fail2ban-client set sshd unbanip 198.51.100.99 > /dev/null
+            echo "- A ban (fail2ban-client set sshd banip) is in: ${where:-no firewall rule}"
+            echo "- /etc/sysctl.d: $(ls /etc/sysctl.d | paste -sd" " -); /usr/lib/sysctl.d: $(ls /usr/lib/sysctl.d | paste -sd" " -)"
+            echo "- /etc/update-motd.d: $(ls /etc/update-motd.d 2>&1 | paste -sd" " -); /etc/motd: $(wc -l < /etc/motd 2> /dev/null || echo none) lines"
+            echo "- needrestart: $(needrestart --version 2>&1 | grep -m 1 -i version)"
+            echo
+            echo "unattended-upgrades, dry run:"
+            echo
+            echo "\`\`\`"
+            unattended-upgrade --dry-run -v 2>&1 | grep -E "Allowed origins|Packages that will be upgraded|No packages found"
+            echo "\`\`\`"
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
 
       # D-8: ssh-audit (Ubuntu's package) against the server's SSH: a report on the crypto, never a gate.
       - name: server, ssh-audit report
@@ -1506,7 +1560,7 @@ jobs:
           docker exec server bash -euc '
             DEBIAN_FRONTEND=noninteractive apt-get install -yq ssh-audit > /dev/null
             ssh-audit -n -p 10022 127.0.0.1 > /root/ssh-audit.txt 2>&1 || true'
-          { echo '## ssh-audit'; echo; echo '```'; docker exec server cat /root/ssh-audit.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "## ssh-audit, $RECIPES_OS"; echo; echo '```'; docker exec server cat /root/ssh-audit.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       # npm, as the deploy user runs it: the one Node.js bundles, with nothing else printed, and
       # no update notice. It reads an npm: alias in overrides: a project whose override puts
@@ -1653,11 +1707,14 @@ jobs:
             other=pgdg; [ "$DB_SOURCE" != pgdg ] || other=mariadb
             touch "/etc/apt/sources.list.d/$other.sources"; fails "a $other source without its server" "/etc/apt/keyrings/$other.asc is not the key step 1 pins"
             rm "/etc/apt/sources.list.d/$other.sources"
-            touch /etc/apt/keyrings/ondrej.asc; fails "the PPA key" "the Launchpad PPA is still a source"; rm /etc/apt/keyrings/ondrej.asc
-            touch /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg; fails "the PPA key in trusted.gpg.d" "the Launchpad PPA is still a source"
-            rm /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg
-            touch /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources; fails "the PPA source" "the Launchpad PPA is still a source"
-            rm /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources
+            # The Launchpad PPA: step 1 on Ubuntu removes it, and its check has it (Debian never had it).
+            if grep -q "Launchpad PPA" "$RECIPES_OS/01-packages.check.sh"; then
+              touch /etc/apt/keyrings/ondrej.asc; fails "the PPA key" "the Launchpad PPA is still a source"; rm /etc/apt/keyrings/ondrej.asc
+              touch /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg; fails "the PPA key in trusted.gpg.d" "the Launchpad PPA is still a source"
+              rm /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg
+              touch /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources; fails "the PPA source" "the Launchpad PPA is still a source"
+              rm /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources
+            fi
             bash /root/check
             # Step 1 again, as on a live server (no DATABASE), with keys that are not the ones it pins,
             # as after a key is pinned anew: it writes every key and source again, the database'"'"'s too,
@@ -1715,7 +1772,7 @@ jobs:
           docker cp server:/root/lynis.log "$RUNNER_TEMP/lynis/"
           r=$RUNNER_TEMP/lynis/lynis-report.dat
           {
-            echo "## Lynis $(sed -n 's/^lynis_version=//p' "$r")"
+            echo "## Lynis $(sed -n 's/^lynis_version=//p' "$r"), $RECIPES_OS"
             echo
             echo "Hardening index: $(sed -n 's/^hardening_index=//p' "$r")"
             echo
@@ -1732,6 +1789,6 @@ jobs:
         if: ${{ !cancelled() && matrix.database == 'mariadb-server' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lynis
+          name: lynis-${{ matrix.target.os }}
           path: ${{ runner.temp }}/lynis/
           if-no-files-found: ignore

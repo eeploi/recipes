@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Runs each always step from markers twice, then its check, as root in a throwaway container: a
-# step that is safe on a live server leaves /etc the same on a second run, and fails no unit.
-# For CI only.
+# Runs each always step from markers that the OS folder's lists hold twice, then its check, as root
+# in a throwaway container: a step that is safe on a live server leaves /etc the same on a second
+# run, and fails no unit. OS is the OS folder: RECIPES_OS, or the only one there is
+# (bin/os-folders.sh). For CI only.
 # Usage: bin/run-twice.sh [FILE...]   those steps instead of the always ones
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=bin/os-folders.sh
+. bin/os-folders.sh
+os=$(os_folder) || exit 2
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -48,6 +52,9 @@ while read -r file; do
     echo "$file: check failed after two runs"
     fail=1
   fi
-done < <(if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; else awk '$1 == "always" { print $2 }' markers; fi)
+done < <(if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; else
+  awk 'NR == FNR { if ($0 !~ /^(#|$)/) listed[$0] = 1; next } $1 == "always" && ($2 in listed) { print $2 }' \
+    <(cat "$os/steps" "$os/bootstrap") markers
+fi)
 
 exit "$fail"
