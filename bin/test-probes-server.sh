@@ -2,20 +2,15 @@
 # The probes on a whole server, as CI builds one, with secrets planted where a probe reads: in an
 # nginx server block (in a quoted ; and a comment too, and in a file after one whose } # and quote
 # inside a word would put a reading out of step with nginx's), a PHP-FPM pool and ini file, apt's config,
-# SSH's, MariaDB's and a UFW rule's comment; Redis with a password, an IP banned, and eeploi's
-# addresses in fail2ban's ignore list. With a sury.org PHP, PostgreSQL too, its password in a
-# conf.d file: not with Ubuntu's PHP, whose server the
-# ssh-audit and Lynis reports read after this. bin/test-probes.sh must pass, with none of
+# SSH's, the database's (MariaDB's or MySQL's option file, PostgreSQL's conf.d, as RENDER_DATABASE
+# built the server) and a UFW rule's comment; Redis with a password, an IP banned, and eeploi's
+# addresses in fail2ban's ignore list. bin/test-probes.sh must pass, with none of
 # them in the output and the lines expected. Then a probe with a line more that prints a secret,
 # writes to /etc, or writes to stderr must fail it. Last, with Redis as it was and the other secrets
 # still planted, the helper's server-report must pass (bin/test-server-report.sh). The server is as it was after, also on a failure.
-# For CI only, as root, in the server container. Step 1 is the OS folder's: RECIPES_OS, or the only
-# one there is (bin/os-folders.sh).
+# For CI only, as root, in the server container.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# shellcheck source=bin/os-folders.sh
-. bin/os-folders.sh
-os=$(os_folder) || exit 2
 
 php=$(sed -n 's/^PHP=//p' /etc/eeploi/recipes.conf)
 www=/etc/php/$php/fpm/pool.d/www.conf
@@ -42,12 +37,22 @@ redis_back() {
 redis_was=$(systemctl is-active redis-server || true)
 trap restore EXIT
 
-if [ "$php" != 8.5 ]; then
-  DEBIAN_FRONTEND=noninteractive apt-get install -yq postgresql > /dev/null
-  for d in /etc/postgresql/*/main/conf.d; do
-    plant "$d/99-planted.conf" <<< "primary_conninfo = 'host=db.example password=PLANTED-pg'"
-  done
-fi
+# The database step 1 installed, its secret planted, and the lines its probe and the versions probe
+# print.
+database=${RENDER_DATABASE:?the database the server was built with}
+case "$database" in
+  mariadb-server)
+    plant /etc/mysql/mariadb.conf.d/99-planted.cnf <<< $'[mysqld]\nplanted-option = PLANTED-mysql'
+    db_expect=('mysql:^option bind-address 127[.]0[.]0[.]1$' 'versions:^package mariadb-server ') ;;
+  mysql-server)
+    plant /etc/mysql/mysql.conf.d/99-planted.cnf <<< $'[mysqld]\nplanted-option = PLANTED-mysql'
+    db_expect=('mysql:^option bind-address 127[.]0[.]0[.]1$' 'versions:^package mysql-server ') ;;
+  postgresql)
+    plant /etc/postgresql/18/main/conf.d/99-planted.conf <<< "primary_conninfo = 'host=db.example password=PLANTED-pg'"
+    db_expect=('postgresql:^cluster 18/main port 5432$' 'postgresql:^cluster 18/main listen_addresses localhost$'
+      'versions:^package postgresql-18 ') ;;
+  *) echo "no database to probe: $database" >&2; exit 1 ;;
+esac
 plant /etc/nginx/conf.d/planted.conf <<'NGINX'
 server {
     listen 8081;
@@ -71,7 +76,6 @@ printf 'env[DB_PASSWORD] = PLANTED-fpm-env\nphp_admin_value[mysqli.default_pw] =
 plant "/etc/php/$php/fpm/conf.d/99-planted.ini" <<< 'mysqli.default_pw = PLANTED-php-ini'
 plant /etc/apt/apt.conf.d/99planted <<< 'Acquire::http::Proxy "http://user:PLANTED-apt@proxy.example:3128";'
 plant /etc/ssh/sshd_config.d/99-planted.conf <<< 'Banner /etc/ssh/PLANTED-ssh'
-plant /etc/mysql/mariadb.conf.d/99-planted.cnf <<< $'[mysqld]\nplanted-option = PLANTED-mysql'
 ufw allow 8082/tcp comment PLANTED-ufw > /dev/null
 cp /etc/redis/redis.conf /root/redis.conf
 echo 'requirepass PLANTED-redis' >> /etc/redis/redis.conf
@@ -79,8 +83,8 @@ systemctl restart redis-server
 fail2ban-client set sshd banip 203.0.113.7 > /dev/null
 
 composer=$(COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-plugins --no-interaction 2> /dev/null | awk '{ print $3; exit }')
-npm=$(sed -n 's/^NPM_VERSION=//p' "$os/01-packages.sh")
-[[ $npm =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no one NPM_VERSION in step 1: $npm" >&2; exit 1; }
+npm=$(sed -n 's/^  "version": "\([^"]*\)",*$/\1/p' /usr/lib/node_modules/npm/package.json | head -n 1)
+[[ $npm =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no npm version in Node.js's npm: $npm" >&2; exit 1; }
 # eeploi's addresses (bin/render.sh), in the ignore list of every jail, never show either.
 secrets=(--secret PLANTED --secret 203.0.113.7 --secret 203.0.113.10 --secret 2001:db8::10)
 args=("${secrets[@]}")
@@ -97,12 +101,11 @@ for expect in 'ssh:^port 10022$' 'ssh:^permitrootlogin no$' 'ssh:^passwordauthen
   'nginx:^http server_tokens off$' 'nginx:^nginx-conf-dpkg-dist no$' \
   "php-fpm:^pool $php www pm[.]max_children 2\$" "php-fpm:^pool $php www listen[.]mode 0600\$" \
   "php-fpm:^ini $php expose_php Off\$" "php-fpm:^ini $php opcache[.]validate_permission On\$" \
-  'mysql:^option bind-address 127[.]0[.]0[.]1$' 'redis:^listen 127[.]0[.]0[.]1:6379$' 'redis:^password yes$' \
-  'versions:^package nginx ' "versions:^package php$php-fpm " 'versions:^package mariadb-server ' \
-  "versions:^npm $npm\$" "versions:^composer $composer\$"; do
+  'redis:^listen 127[.]0[.]0[.]1:6379$' 'redis:^password yes$' \
+  'versions:^package nginx ' "versions:^package php$php-fpm " 'versions:^package nodejs ' 'versions:^package redis-server ' \
+  "versions:^npm $npm\$" "versions:^composer $composer\$" "${db_expect[@]}"; do
   args+=(--expect "$expect")
 done
-[ "$php" = 8.5 ] || args+=(--expect 'postgresql:^cluster [0-9]+/main port 5432$' --expect 'postgresql:^cluster [0-9]+/main listen_addresses localhost$')
 bin/test-probes.sh "${args[@]}"
 
 copy=$(mktemp -d)

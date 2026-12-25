@@ -57,7 +57,7 @@ jobs:
       # an always step, every step of the release and first-boot/start.sh hold no other value than
       # {user}, {port}, {php}, {version} and {name}; a provider leaves out only steps of the
       # release; DECISIONS.md numbers its entries in order, and every D-n a comment names is one of
-      # them; step 1 and its check pin the same Composer SHA-256 and npm version.
+      # them; step 1 and its check pin the same Composer SHA-256.
       - name: Layout
         run: bin/check-layout.sh
 
@@ -667,9 +667,12 @@ jobs:
       # site and a changed catch-all included, and nginx running. A copy left aside by a run that was
       # cut off is what comes back. When nginx doesn't reload, the config comes back too. Then, with
       # the broken file gone, the step and its check pass again; the check fails with a copy left.
-      # An nginx.conf without a server_tokens line gets one at the top of http {}. With a
-      # client_max_body_size of nginx.conf's own in http {}, nginx refuses eeploi-uploads.conf: the
-      # step fails, /etc as it was, the file gone again.
+      # The check fails on an nginx.conf without its server_tokens line, and with the package's
+      # default site (conf.d/default.conf); the step writes nginx.conf again and removes that site.
+      # With a client_max_body_size of another conf.d file's own in http {}, nginx refuses
+      # eeploi-uploads.conf: the step fails, /etc as it was, the file gone again. This container
+      # has Ubuntu's nginx, as a server built before 0.19.0 does: step 8 runs on a live server too
+      # (the server job has nginx.org's).
       - name: nginx, a refused config
         run: |
           docker exec twice bash -euc '
@@ -707,9 +710,16 @@ jobs:
             bash /tmp/step
             bash /tmp/check-08
             sed -i "/server_tokens/d" /etc/nginx/nginx.conf
-            if bash /tmp/check-08 2> /dev/null; then echo "08 check passed without server_tokens"; exit 1; fi
+            if bash /tmp/check-08 2> /tmp/out-08; then echo "08 check passed without server_tokens"; exit 1; fi
+            grep -qxF "nginx.conf is not the one step 8 writes" /tmp/out-08
             bash /tmp/step
-            grep -A1 -E "^http[[:space:]]*[{]" /etc/nginx/nginx.conf | grep -qxF "$(printf "\tserver_tokens off;")"
+            grep -qxF "    server_tokens off;" /etc/nginx/nginx.conf
+            bash /tmp/check-08
+            echo "server { listen 8099; }" > /etc/nginx/conf.d/default.conf
+            if bash /tmp/check-08 2> /tmp/out-08; then echo "08 check passed with a default site"; exit 1; fi
+            grep -qxF "nginx'\''s default site is on (conf.d/default.conf)" /tmp/out-08
+            bash /tmp/step
+            [ ! -e /etc/nginx/conf.d/default.conf ]
             bash /tmp/check-08
             mkdir /etc/nginx/eeploi.prev
             if bash /tmp/check-08 2> /tmp/out-08; then echo "08 check passed with a copy left aside"; exit 1; fi
@@ -717,10 +727,10 @@ jobs:
             rmdir /etc/nginx/eeploi.prev
             bash /tmp/check-08
             rm /etc/nginx/conf.d/eeploi-uploads.conf
-            cp /etc/nginx/nginx.conf /tmp/nginx.conf
-            sed -i -E "0,/^http[[:space:]]*[{]/s//&\n\tclient_max_body_size 1m;/" /etc/nginx/nginx.conf
-            refused "client_max_body_size in nginx.conf" "nginx refuses its config, it is as it was"
-            cp /tmp/nginx.conf /etc/nginx/nginx.conf
+            echo "client_max_body_size 1m;" > /etc/nginx/conf.d/aaa-limit.conf
+            refused "client_max_body_size in another conf.d file" "nginx refuses its config, it is as it was"
+            [ ! -e /etc/nginx/conf.d/eeploi-uploads.conf ]
+            rm /etc/nginx/conf.d/aaa-limit.conf
             bash /tmp/step
             bash /tmp/check-08
             systemctl is-active nginx'
@@ -938,11 +948,10 @@ jobs:
               rm -f /etc/written
             done'
 
-      # The PHP source step in a fresh container, as it writes /etc/apt, with apt-get, date and
-      # sleep stubbed: a sync error is tried again for ten minutes, another error stops at once
-      # (bin/test-php-source.sh).
-      - name: PHP source, apt-get update tried again
-        run: docker run --rm -e RECIPES_OS -v "$PWD:/recipes:ro" -w /recipes twice bin/test-php-source.sh
+      # Step 1's apt update, with apt-get, date and sleep stubbed: a sync error (a wrong size or
+      # hash) is tried again for ten minutes, another error stops at once (bin/test-apt-update.sh).
+      - name: apt update, tried again
+        run: bin/test-apt-update.sh
 
       # The first boot's values in a fresh container: written root's and 0600 by the user data from
       # one base64 string, read by first-boot/start.sh as given and never as bash; a value with a
@@ -987,21 +996,25 @@ jobs:
   # every step and check of the release runs as on a live server, with the helper's PATH and clean
   # environment, and the run must end "result ok", twice. The helper is release HELPER_TAG, with a
   # test key for the recipes key and a local HTTPS server for GitHub's releases: those two lines only.
-  # For each OS folder, its entry above, twice: with Ubuntu's own PHP, and with a PHP from
-  # packages.sury.org, so its pinned key is tested. bin/release asks for each of these jobs by name.
+  # For each OS folder, its entry above, once per database, each from its own source with its
+  # pinned key (D-35), with PHP 8.5 from packages.sury.org, nginx from nginx.org, Node.js from
+  # NodeSource and Redis from packages.redis.io in each. bin/release asks for each of these jobs by
+  # name.
   server:
-    name: server (${{ matrix.target.os }}, ${{ matrix.php }})
+    name: server (${{ matrix.target.os }}, ${{ matrix.database }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30 # a step that hangs fails here, not after 6 hours
     strategy:
       fail-fast: false
       matrix:
         target: *targets
-        # D-7: 8.4 stands for every sury.org PHP. The same as CI_SERVER_PHP in bin/release.
-        php: ['8.5', '8.4']
+        # D-7: one PHP, 8.5, stands for every sury.org PHP. Each database as first-boot.conf names
+        # it, the same as CI_SERVER_DATABASES in bin/release.
+        database: [mariadb-server, mysql-server, postgresql]
     env:
       GH_TOKEN: ${{ github.token }}
-      RENDER_PHP: ${{ matrix.php }}
+      RENDER_PHP: '8.5'
+      RENDER_DATABASE: ${{ matrix.database }}
       RECIPES_OS: ${{ matrix.target.os }}
       OS_IMAGE: ${{ matrix.target.image }}
     steps:
@@ -1054,7 +1067,7 @@ jobs:
       # clean baseline deletes (first-boot/00-image.sh, D-32); the deploy user with CI's key; and the
       # helper where the user data's download leaves it, as {helper_download} is eeploi's to render.
       # The release built above, served over HTTPS on localhost with a certificate the server trusts.
-      # Then the user data as eeploi renders it, with the matrix's PHP, without an admin user
+      # Then the user data as eeploi renders it, with the matrix's database, without an admin user
       # (bin/test-admin-user.sh makes its own) and reporting to a fake eeploi. Its call to the
       # helper's first-boot downloads that release, checks its signature and every file, runs every
       # step, then every check, and ends "result ok", with the helper's state of the release. The
@@ -1074,7 +1087,7 @@ jobs:
           # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
           # the container's overlay.
           touch "$RUNNER_TEMP/eeploi-swap"
-          docker run -d --name server -e RENDER_PHP -e RECIPES_OS --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+          docker run -d --name server -e RENDER_PHP -e RENDER_DATABASE -e RECIPES_OS --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v "$PWD:/recipes:ro" -v "$RUNNER_TEMP/helper/ci:/helper:ro" -v "$RUNNER_TEMP/www:/www:ro" \
             -v /lib/modules:/lib/modules:ro -w /recipes server
           timeout 120 bash -c 'until docker exec server systemctl is-system-running 2>/dev/null | grep -qE "^(running|degraded)$"; do sleep 2; done'
@@ -1341,21 +1354,43 @@ jobs:
             echo "upload_max_filesize = 2M" > "/etc/php/$v/fpm/conf.d/99-zzz.ini"; fails "upload_max_filesize 2M" "upload_max_filesize is not 16M"
             bash /root/php-check'
 
-      # With a PHP from packages.sury.org, unattended-upgrades allows that source by the name apt
-      # knows it by (its Release's origin and suite); with Ubuntu's PHP it doesn't. Its own list, from
-      # a dry run.
-      - name: server, the PHP source in unattended-upgrades
+      # D-6: unattended-upgrades takes every update of each project's own source step 1 added, by
+      # its own matching (unattended-upgrades' is_allowed_origin, with its allowed origins): the
+      # version installed of nginx, PHP-FPM, Node.js, Redis and the database is from an origin it
+      # allows, at that source's site. No other database's source is there.
+      - name: server, the sources in unattended-upgrades
         run: |
           docker exec server bash -euc '
-            sury="o=deb.sury.org,a=$(. /etc/os-release && echo "$VERSION_CODENAME")"
-            allowed=$({ unattended-upgrade --dry-run --debug 2>&1 || true; } | grep "Allowed origins are:")
-            echo "$allowed"
-            if [ -f /etc/apt/sources.list.d/sury-php.sources ]; then
-              apt-cache policy | grep -F "$sury," > /dev/null
-              grep -F "$sury" <<< "$allowed" > /dev/null
-            else
-              ! grep -F deb.sury.org <<< "$allowed"
-            fi'
+            v=$(sed -n "s/^PHP=//p" /etc/eeploi/recipes.conf)
+            case "$RENDER_DATABASE" in
+              mariadb-server) db="mariadb-server deb.mariadb.org" ;;
+              mysql-server) db="mysql-server repo.mysql.com" ;;
+              postgresql) db="postgresql-18 apt.postgresql.org" ;;
+            esac
+            for other in mariadb mysql pgdg; do
+              case "$RENDER_DATABASE:$other" in mariadb-server:mariadb | mysql-server:mysql | postgresql:pgdg) continue ;; esac
+              [ ! -e "/etc/apt/sources.list.d/$other.sources" ] || { echo "the $other source is there"; exit 1; }
+            done
+            python3 - "nginx nginx.org" "php$v-fpm packages.sury.org" "nodejs deb.nodesource.com" "redis-server packages.redis.io" "$db" <<'"'"'PY'"'"'
+          import importlib.machinery, importlib.util, sys
+          import apt
+          loader = importlib.machinery.SourceFileLoader("uu", "/usr/bin/unattended-upgrade")
+          spec = importlib.util.spec_from_loader("uu", loader)
+          uu = importlib.util.module_from_spec(spec)
+          loader.exec_module(uu)
+          allowed = uu.get_allowed_origins()
+          print("allowed:", allowed)
+          cache = apt.Cache()
+          failed = False
+          for pair in sys.argv[1:]:
+              name, site = pair.split()
+              origins = [o for o in cache[name].installed.origins if o.site == site]
+              ok = bool(origins) and all(uu.is_allowed_origin(o, allowed) for o in origins)
+              print(name, site, [(o.origin, o.archive) for o in origins], "allowed" if ok else "NOT allowed")
+              failed |= not ok
+          sys.exit(1 if failed else 0)
+          PY
+          '
 
       # An unknown host gets no TLS handshake from nginx, and no certificate. Step 8's check fails,
       # with its own message, with the catch-all off, not the default server, without
@@ -1363,7 +1398,7 @@ jobs:
       # Ubuntu's server_tokens line back in nginx.conf, or a server block that turns it on again (in
       # any case), not with one in a comment; with a second client_max_body_size in http {}, or
       # without 16m in eeploi-uploads.conf (another value, the line in a comment, no file), not with
-      # another value in a server block.
+      # another value in a server block. nginx.org's temp folders are www-data's, the workers' user.
       # The real IP check fails without the header line, without a range, or with a line nginx refuses.
       - name: server, the nginx catch-all
         run: |
@@ -1391,12 +1426,12 @@ jobs:
             n=/etc/nginx/nginx.conf
             cp "$n" /root/nginx.conf
             saved=/root/nginx.conf target=$n
-            sed -i "s/server_tokens off;/server_tokens build;/" "$n"; fails "server_tokens build" "nginx.conf does not turn server_tokens off"
+            sed -i "s/server_tokens off;/server_tokens build;/" "$n"; fails "server_tokens build" "nginx.conf is not the one step 8 writes"
             t=/etc/nginx/conf.d/tokens.conf
             printf "server {\n    listen 8099;\n    server_tokens on;\n}\n" > "$t"; fails "a server block with server_tokens on" "turns server_tokens on again"
             printf "server {\n    listen 8099;\n    server_tokens BUILD;\n}\n" > "$t"; fails "server_tokens BUILD" "turns server_tokens on again"
             printf "# server_tokens on;\n" > "$t"; bash /root/nginx-check; rm "$t"
-            sed -i -E "0,/^http[[:space:]]*[{]/s//&\n\tclient_max_body_size 1m;/" "$n"; fails "a second one in http {}" "test failed"
+            echo "client_max_body_size 1m;" > "$t"; fails "a second one in http {}" "test failed"; rm "$t"
             printf "server {\n    listen 8099;\n    client_max_body_size 64m;\n}\n" > "$t"; bash /root/nginx-check; rm "$t"
             u=/etc/nginx/conf.d/eeploi-uploads.conf
             cp "$u" /root/eeploi-uploads.conf
@@ -1405,6 +1440,7 @@ jobs:
             sed -i "s/^/# /" "$u"; fails "the line in a comment" "from eeploi-uploads.conf"
             rm "$u"; fails "no eeploi-uploads.conf" "from eeploi-uploads.conf"
             bash /root/nginx-check
+            [ "$(stat -c %U /var/cache/nginx/client_temp)" = www-data ]
             bin/render.sh --check stack/08-real-ip.sh > /root/real-ip-check
             bash /root/real-ip-check
             c=/etc/nginx/conf.d/cloudflare.conf
@@ -1462,7 +1498,7 @@ jobs:
 
       # D-8: ssh-audit (Ubuntu's package) against the server's SSH: a report on the crypto, never a gate.
       - name: server, ssh-audit report
-        if: matrix.php == '8.5'
+        if: matrix.database == 'mariadb-server'
         continue-on-error: true
         run: |
           docker exec server bash -euc '
@@ -1470,25 +1506,32 @@ jobs:
             ssh-audit -n -p 10022 127.0.0.1 > /root/ssh-audit.txt 2>&1 || true'
           { echo '## ssh-audit'; echo; echo '```'; docker exec server cat /root/ssh-audit.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # npm, as the deploy user runs it: the version the script pins, with nothing else printed,
-      # and no update notice.
+      # npm, as the deploy user runs it: the one Node.js bundles, with nothing else printed, and
+      # no update notice. It reads an npm: alias in overrides: a project whose override puts
+      # kind-of in is-number's place installs kind-of there.
       - name: server, npm
         run: |
-          pin=$(sed -n 's/^NPM_VERSION=//p' "$RECIPES_OS/01-packages.sh")
-          [[ $pin =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no one NPM_VERSION in step 1: $pin"; exit 1; }
-          docker exec server runuser -u deploy -- env -i HOME=/home/deploy PATH=/usr/local/bin:/usr/bin:/bin PIN="$pin" bash -euc '
+          docker exec server runuser -u deploy -- env -i HOME=/home/deploy PATH=/usr/local/bin:/usr/bin:/bin bash -euc '
             cd
             out=$(npm --version 2>&1)
             echo "$out"
-            [ "$out" = "$PIN" ]
-            [ "$(npm config get update-notifier)" = false ]'
+            [ "$out" = "$(sed -n "s/^  \"version\": \"\([^\"]*\)\",*\$/\1/p" /usr/lib/node_modules/npm/package.json | head -n 1)" ]
+            [ "$(npm config get update-notifier)" = false ]
+            d=$(mktemp -d)
+            cd "$d"
+            printf "%s\n" "{\"name\": \"alias-test\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}," \
+              "\"overrides\": {\"is-number\": \"npm:kind-of@6.0.3\"}}" > package.json
+            npm install --ignore-scripts --no-audit --no-fund
+            grep -qF "\"name\": \"kind-of\"" node_modules/is-number/package.json
+            cd
+            rm -rf "$d"'
 
-      # Step 1's check fails on Ubuntu's globalignorefile back in the pinned npm's builtin config,
-      # on the update notice back on, and on it turned on again after it is off.
+      # Step 1's check fails on Ubuntu's globalignorefile back in npm's builtin config, on the
+      # update notice back on, and on it turned on again after it is off.
       - name: server, the npm check
         run: |
           docker exec server bash -euc '
-            npmrc=/usr/local/lib/node_modules/npm/npmrc
+            npmrc=/usr/lib/node_modules/npm/npmrc
             bin/render.sh --check "$RECIPES_OS/01-packages.sh" > /root/check
             cp "$npmrc" /root/npmrc
             echo globalignorefile=/etc/npmignore >> "$npmrc"
@@ -1554,63 +1597,96 @@ jobs:
             [ "$(stat -c %i "$composer")" = "$inode" ]
             bash /root/check'
 
-      # Step 1's npm lines (from NPM_VERSION= to its builtin config, with pinned_download), with a
-      # wrong SHA-256, stop with its message, leave no temp file and npm as it was. The check fails
-      # on another npm version. Then they install the pinned npm again, with no temp file left, and
-      # the check passes.
-      - name: server, the npm download
+      # D-35: step 1's check fails on another key, another source, no source and no key for each
+      # source step 1 added (the database's of this build), on another pin or none, on a package
+      # held to its major from another source (Ubuntu's version), on the MySQL bind file changed
+      # (MySQL's build), and on the Launchpad PPA's key or source back. A second database's source
+      # needs its server too.
+      - name: server, the sources check
         run: |
           docker exec server bash -euc '
-            pkg=/usr/local/lib/node_modules/npm/package.json
-            { sed -n "/^pinned_download() {\$/,/^}\$/p" "$RECIPES_OS/01-packages.sh"
-              sed -n "/^NPM_VERSION=/,/^mv -f \"\$NPMRC_TMP\" \"\$NPMRC\"\$/p" "$RECIPES_OS/01-packages.sh"; } > /root/npm.sh
-            grep -qx "pinned_download() {" /root/npm.sh
-            grep -q "^NPM_SHA256=" /root/npm.sh
-            grep -qx "mv -f \"\$NPMRC_TMP\" \"\$NPMRC\"" /root/npm.sh
-            run() { bash -euo pipefail "$1"; }
-            notmp() { if compgen -G "/tmp/tmp.*.tgz"; then echo "a temp file is left"; exit 1; fi; }
             bin/render.sh --check "$RECIPES_OS/01-packages.sh" > /root/check
             bash /root/check
-            cp "$pkg" /root/npm-package.json
-            sed "s/^NPM_SHA256=.*/NPM_SHA256=$(printf "%064d" 0)/" /root/npm.sh > /root/npm-bad.sh
-            if out=$(run /root/npm-bad.sh 2>&1); then echo "$out"; echo "a wrong SHA-256 passed"; exit 1; fi
-            echo "$out"
-            grep -qxE "npm [0-9.]+ does not match its pinned SHA-256[.]" <<< "$out"
-            cmp "$pkg" /root/npm-package.json
-            notmp
-            sed -i "s/^  \"version\": \"[0-9.]*\",\$/  \"version\": \"0.0.1\",/" "$pkg"
-            if bash /root/check > /dev/null 2>&1; then echo "check passed with another npm"; exit 1; fi
-            run /root/npm.sh
-            notmp
-            bash /root/check'
-
-      # With a PHP from packages.sury.org, step 1's check fails on another key, another source line,
-      # no source, no key, and the Launchpad PPA's key or source back.
-      - name: server, the PHP source check
-        if: matrix.php != '8.5'
-        run: |
-          docker exec server bash -euc '
-            key=/etc/apt/keyrings/sury-php.asc src=/etc/apt/sources.list.d/sury-php.sources
-            bin/render.sh --check "$RECIPES_OS/01-packages.sh" > /root/check
-            bash /root/check
-            cp "$key" "$src" /root/
-            fails() { if bash /root/check > /dev/null 2>&1; then echo "check passed with $1"; exit 1; fi; cp /root/sury-php.asc "$key"; cp /root/sury-php.sources "$src"; }
-            echo >> "$key"; fails "another key"
-            sed -i "s|^URIs: .*|URIs: https://mirror.example/php|" "$src"; fails "another source"
-            rm "$src"; fails "no source"
-            rm "$key"; fails "no key"
+            fails() { if bash /root/check > /dev/null 2>&1; then echo "check passed with $1"; exit 1; fi; }
+            case "$RENDER_DATABASE" in
+              mariadb-server) db=mariadb ;;
+              mysql-server) db=mysql ;;
+              postgresql) db=pgdg ;;
+            esac
+            for name in nginx sury-php nodesource redis "$db"; do
+              key=/etc/apt/keyrings/$name.asc src=/etc/apt/sources.list.d/$name.sources
+              cp "$key" "$src" /root/
+              back() { cp "/root/$name.asc" "$key"; cp "/root/$name.sources" "$src"; }
+              echo >> "$key"; fails "another $name key"; back
+              sed -i "s|^URIs: .*|URIs: https://mirror.example/apt|" "$src"; fails "another $name source"; back
+              sed -i "s|^Signed-By: .*|Signed-By: /etc/apt/keyrings/other.asc|" "$src"; fails "another key for $name"; back
+              rm "$src"; fails "no $name source"; back
+              rm "$key"; fails "no $name key"; back
+            done
+            for pin in nginx redis; do
+              f=/etc/apt/preferences.d/$pin.pref
+              cp "$f" /root/
+              sed -i "s/^Pin-Priority: .*/Pin-Priority: 500/" "$f"; fails "the $pin pin at 500"
+              rm "$f"; fails "no $pin pin"
+              cp "/root/$pin.pref" "$f"
+            done
+            # A package from another source: its version as Ubuntu gives it, in dpkg'"'"'s status only.
+            cp /var/lib/dpkg/status /root/dpkg-status
+            php=$(sed -n "s/^PHP=//p" /etc/eeploi/recipes.conf)
+            case "$RENDER_DATABASE" in
+              mariadb-server) dbpkg=mariadb-server ;;
+              mysql-server) dbpkg=mysql-server ;;
+              postgresql) dbpkg=postgresql-18 ;;
+            esac
+            for pkg in nginx "php$php-fpm" nodejs redis-server "$dbpkg"; do
+              awk -v p="$pkg" "/^Package: /{hit = (\$2 == p)} hit && /^Version: /{\$0 = \"Version: 1.0-0ubuntu1\"} {print}" \
+                /root/dpkg-status > /var/lib/dpkg/status
+              [ "$(dpkg-query -W -f "\${Version}" "$pkg")" = 1.0-0ubuntu1 ]
+              fails "$pkg from another source"
+              cp /root/dpkg-status /var/lib/dpkg/status
+            done
+            if [ "$RENDER_DATABASE" = mysql-server ]; then
+              f=/etc/mysql/mysql.conf.d/eeploi.cnf
+              cp "$f" /root/
+              sed -i "s/^bind-address = .*/bind-address = 0.0.0.0/" "$f"; fails "MySQL on every address"
+              rm "$f"; fails "no MySQL bind file"
+              cp /root/eeploi.cnf "$f"
+            fi
+            other=pgdg; [ "$db" != pgdg ] || other=mariadb
+            touch "/etc/apt/sources.list.d/$other.sources"; fails "a $other source without its server"
+            rm "/etc/apt/sources.list.d/$other.sources"
             touch /etc/apt/keyrings/ondrej.asc; fails "the PPA key"; rm /etc/apt/keyrings/ondrej.asc
             touch /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg; fails "the PPA key in trusted.gpg.d"; rm /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg
             touch /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources; fails "the PPA source"
             rm /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources
             bash /root/check'
 
+      # Each database as eeploi-helper logs in to it: MariaDB's and MySQL's root over the socket
+      # (unix_socket, auth_socket), PostgreSQL's postgres by peer; each at the version of its
+      # source, and MySQL on 127.0.0.1 only (classic and X protocol).
+      - name: server, the database
+        run: |
+          docker exec server bash -euc '
+            case "$RENDER_DATABASE" in
+              mariadb-server)
+                v=$(mariadb -N -e "SELECT VERSION()"); echo "$v"; [[ $v == 12.3.* ]] ;;
+              mysql-server)
+                v=$(mysql -N -e "SELECT VERSION()"); echo "$v"; [[ $v == 9.7.* ]]
+                ss -Hltn > /root/listen
+                cat /root/listen
+                grep -qE "127[.]0[.]0[.]1:3306 " /root/listen
+                grep -qE "127[.]0[.]0[.]1:33060 " /root/listen
+                if grep -E ":(3306|33060) " /root/listen | grep -vqE "127[.]0[.]0[.]1:"; then echo "MySQL listens on another address"; exit 1; fi ;;
+              postgresql)
+                v=$(runuser -u postgres -- psql -tAc "SHOW server_version"); echo "$v"; [[ $v == 18.* ]] ;;
+            esac'
+
       # D-8: Lynis, last, on the server as the steps and recipe-run left it: a report to find what we
       # missed, never a gate. Ubuntu's own package, so nothing from Lynis is copied here. The
       # hardening index, the warnings and the suggestions go to the job summary, and the report
       # and log are kept as an artifact.
       - name: server, Lynis report
-        if: matrix.php == '8.5'
+        if: matrix.database == 'mariadb-server'
         continue-on-error: true
         run: |
           docker exec server bash -euc '
@@ -1636,7 +1712,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: server, keep the Lynis report
-        if: ${{ !cancelled() && matrix.php == '8.5' }}
+        if: ${{ !cancelled() && matrix.database == 'mariadb-server' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lynis

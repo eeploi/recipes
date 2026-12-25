@@ -6,6 +6,20 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.19.0
+
+### Changed
+
+- nginx, PHP, Node.js, Redis and the database come from each project's own package source, one major version a release, the same on every OS (D-35, replaces D-5): nginx 1.30 from nginx.org, PHP from packages.sury.org for every version (8.5 too, was Ubuntu's), Node.js 24 from NodeSource (was Ubuntu's 22), Redis 8 from packages.redis.io, and only the database `DATABASE` names: MariaDB 12.3 from mariadb.org, MySQL 9.7 LTS from repo.mysql.com or PostgreSQL 18 from apt.postgresql.org. Step 1 writes each as a fixed `.sources` file read with that project's key only, the key pinned in the step. Each stays on its major: nginx and Redis by an apt pin (priority 990), Node.js, MySQL and MariaDB by their major's channel, PHP and PostgreSQL by the package name (`php8.5-*`, `postgresql-18`). The server's own tools stay Ubuntu's. Step 1's check needs each source, key, pin and package from its source at its major; a database's source or server needs both.
+- Step 1 tries the whole `apt-get update` again on a sync error (a wrong size or hash) every 60 seconds for ten minutes, for every source, then stops with "A package source is updating; try again later." (was: the sury.org source only, "The PHP source is updating; try again later."). No fallback to Ubuntu's packages.
+- npm is the one Node.js brings, which reads an `npm:` alias in `overrides`; the pinned npm in `/usr/local` is gone, and with it `NPM_VERSION` and `NPM_SHA256`. Its builtin config (`/usr/lib/node_modules/npm/npmrc`) turns its update notice off. The versions probe reads the npm that runs first: an older release's in `/usr/local`, else Node.js's.
+- MySQL listens on 127.0.0.1 only: step 1 writes `/etc/mysql/mysql.conf.d/eeploi.cnf` (`bind-address`, `mysqlx-bind-address`) before it installs MySQL, whose own config listens on every address.
+- Step 7 lets unattended-upgrades take every update of each source step 1 added, each only where its source is there (D-6, changed). Its check needs the same list.
+- Step 8 writes the whole `/etc/nginx/nginx.conf` (D-27, changed): workers as `www-data`, `conf.d` and `sites-enabled` read, `server_tokens off`; it makes `sites-available` and `sites-enabled` and removes nginx.org's default site (`conf.d/default.conf`). nginx.org's own runs as `nginx` and reads `conf.d` only. On a server with Ubuntu's nginx it writes the same file. Step 8's check needs that file byte for byte and no `conf.d/default.conf` (was: a `server_tokens off` line).
+- CI builds one server per database, each with PHP 8.5 from sury.org (D-7, changed; was: 8.5 from Ubuntu and 8.4 from sury.org). `bin/release` asks for `server (OS, mariadb-server)`, `server (OS, mysql-server)` and `server (OS, postgresql)`. `bin/render.sh` takes `RENDER_DATABASE` and renders PHP 8.5 by default.
+
+A server built earlier keeps Ubuntu's packages, and step 1's check fails there under `recipe-run` (D-10).
+
 ## 0.18.0
 
 ### Changed
