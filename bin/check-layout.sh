@@ -192,9 +192,13 @@ while read -r marker file flags rest || [ -n "$marker" ]; do
   if [ "$marker" != first-boot ] && { [[ "$file" == first-boot/* ]] || [ "$no_check" -eq 1 ]; }; then
     bad markers "$file can only be first-boot"
   fi
-  # On a live server the helper fills only the values bin/render.sh --step fills, and refuses any other.
-  if [ "$marker" = always ] && [ -f "$file" ] && ! bin/render.sh --step "$file" > /dev/null; then
-    bad "$file" "is always, and holds a value the helper does not fill"
+  # On a live server the helper fills only the values bin/render.sh --step fills, and refuses any other:
+  # rendered for each OS folder whose lists hold the step.
+  if [ "$marker" = always ] && [ -f "$file" ]; then
+    for os in "${oses[@]}"; do
+      grep -qxF "$file" "$os/steps" "$os/bootstrap" || continue
+      RECIPES_OS=$os bin/render.sh --step "$file" > /dev/null || { bad "$file" "is always, and holds a value the helper does not fill"; break; }
+    done
   fi
 done < markers
 

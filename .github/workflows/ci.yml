@@ -380,45 +380,49 @@ jobs:
             refused "a NUL in $file" "$file in v99.1.$n holds a NUL"
           done
 
-      # In a copy of the tree, a second OS folder, made up (example-1.0), with the lists of this one,
-      # and its entry in CI: no script changes. Its layout passes; render.sh asks which OS folder,
-      # takes each with RECIPES_OS, and fills {version} with its VERSION_ID; the release has a
-      # manifest per provider for each OS folder, with its target and the same lines else, and one
-      # package. A folder with a name the helper never reads (Example-3.0), or without a list of
-      # steps (example-2.0), is no OS folder. Without its entry in CI, the layout fails.
-      - name: release, a second OS folder
+      # In a copy of the tree, one more OS folder, made up (example-1.0), with the lists of this one,
+      # and its entry in CI: no script changes, and no RECIPES_OS, as on a maintainer's machine. Its
+      # layout passes; render.sh asks which OS folder, takes each with RECIPES_OS, and fills {version}
+      # with its VERSION_ID; the release has a manifest per provider for each OS folder, with its
+      # target and the same lines else, and one package. A folder with a name the helper never reads
+      # (Example-3.0), or without a list of steps (example-2.0), is no OS folder. Without its entry in
+      # CI, the layout fails.
+      - name: release, one more OS folder
         run: |
-          git worktree add -q --detach "$RUNNER_TEMP/second" HEAD
-          cd "$RUNNER_TEMP/second"
+          this=$RECIPES_OS
+          unset RECIPES_OS
+          git worktree add -q --detach "$RUNNER_TEMP/more" HEAD
+          cd "$RUNNER_TEMP/more"
+          was=$(. bin/os-folders.sh && os_folders)
           mkdir example-1.0 Example-3.0 example-2.0
-          cp "$RECIPES_OS/steps" "$RECIPES_OS/bootstrap" "$RECIPES_OS/probes" example-1.0/
-          cp "$RECIPES_OS/steps" Example-3.0/
-          cp "$RECIPES_OS/bootstrap" example-2.0/
-          both=$(printf '%s\n' example-1.0 "$RECIPES_OS" | LC_ALL=C sort)
-          diff <(. bin/os-folders.sh && os_folders) <(echo "$both")
+          cp "$this/steps" "$this/bootstrap" "$this/probes" example-1.0/
+          cp "$this/steps" Example-3.0/
+          cp "$this/bootstrap" example-2.0/
+          now=$(printf '%s\n' $was example-1.0 | LC_ALL=C sort)
+          diff <(. bin/os-folders.sh && os_folders) <(echo "$now")
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed an OS folder without its entry in CI'; exit 1; fi
           echo "$out"
-          grep -qxF ".github/workflows/ci.yml: its OS entries ($RECIPES_OS) are not the OS folders (${both//$'\n'/ }): one - os: line for each" <<< "$out"
-          awk -v os="$RECIPES_OS" '{ print } $1 == "-" && $2 == "os:" && $3 == os {
+          grep -qxF ".github/workflows/ci.yml: its OS entries (${was//$'\n'/ }) are not the OS folders (${now//$'\n'/ }): one - os: line for each" <<< "$out"
+          awk -v os="$this" '{ print } $1 == "-" && $2 == "os:" && $3 == os {
             entry = $0; sub(/os: .*/, "os: example-1.0", entry); getline; print; print entry; print }' \
             .github/workflows/ci.yml > "$RUNNER_TEMP/ci.yml"
           mv "$RUNNER_TEMP/ci.yml" .github/workflows/ci.yml
           bin/check-layout.sh
-          if out=$(env -u RECIPES_OS bin/render.sh 2>&1); then echo 'render.sh chose one of two OS folders'; exit 1; fi
-          [ "$out" = "set RECIPES_OS to one of the OS folders: ${both//$'\n'/ }" ]
+          if out=$(bin/render.sh 2>&1); then echo 'render.sh chose one of the OS folders'; exit 1; fi
+          [ "$out" = "set RECIPES_OS to one of the OS folders: ${now//$'\n'/ }" ]
           if RECIPES_OS=Example-3.0 bin/render.sh > /dev/null; then echo 'render.sh took a folder that is no OS folder'; exit 1; fi
           RECIPES_OS=example-1.0 bin/render.sh > "$RUNNER_TEMP/example-1.0.sh"
           grep -qF '[ "$VERSION_ID" = "1.0" ]' "$RUNNER_TEMP/example-1.0.sh"
           git add -A
-          git -c user.name=CI -c user.email=ci@example.invalid commit -qm 'A second OS folder'
+          git -c user.name=CI -c user.email=ci@example.invalid commit -qm 'One more OS folder'
           git tag v99.2.0
           bin/build-release.sh 99.2.0 0.1.0 example generic
-          [ "$(ls dist/99.2.0 | wc -l)" -eq 5 ]
+          [ "$(ls dist/99.2.0 | wc -l)" -eq "$(($(grep -c . <<< "$now") * 2 + 1))" ]
           for provider in example generic; do
-            for os in example-1.0 "$RECIPES_OS"; do
+            for os in $now; do
               [ "$(sed -n 3p "dist/99.2.0/recipes-99.2.0-$provider-$os.manifest")" = "target $provider $os" ]
             done
-            diff <(sed 3d "dist/99.2.0/recipes-99.2.0-$provider-example-1.0.manifest") <(sed 3d "dist/99.2.0/recipes-99.2.0-$provider-$RECIPES_OS.manifest")
+            diff <(sed 3d "dist/99.2.0/recipes-99.2.0-$provider-example-1.0.manifest") <(sed 3d "dist/99.2.0/recipes-99.2.0-$provider-$this.manifest")
           done
 
       # Each always step in markers runs twice in a fresh container of the OS with systemd running, so a

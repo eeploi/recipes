@@ -102,7 +102,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   The first boot's report to eeploi works against a fake eeploi, and step 11 sends it over IPv4, with the server's IPv6 and without one. Step reports and the failure report go over IPv4 too.
   The first boot's values are written root's and 0600, read as given and never as bash, refused when the file or a value is wrong, and a failure is reported once a server.
   A release builds from a tag, matches its manifest, and refuses what the helper would refuse; `generic`'s manifest has every step but the clean baseline.
-  A second, made-up OS folder, with no script changed, passes the layout once CI has its entry, and its release has a manifest per provider for each OS folder.
+  One more, made-up OS folder, with no script changed and no `RECIPES_OS`, passes the layout once CI has its entry, and its release has a manifest per provider for each OS folder.
   `--verify` takes only a release that is unchanged and signed, prehashed, with the right key.
   The key in `minisign.pub` is `RECIPES_PUBKEY` in the helper release CI pins (`HELPER_TAG`), and the provider name rule in `bin/` is the one `recipe-run` checks there.
   The values `bin/release` reads from the commit (`bin/release-values.sh`) read from this tree: one `HELPER_TAG` line, one `HELPER_PUBKEY` line and the providers.
