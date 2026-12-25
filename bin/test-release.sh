@@ -29,7 +29,6 @@ mkdir -p "$t/stubs" "$t/gh" "$repo"
 failed=0
 pass() { echo "ok: $1"; }
 failure() { echo "FAIL: $1"; printf '%s\n' "$2" | sed 's/^/  /'; failed=$((failed + 1)); }
-check() { local name=$1; shift; if "$@"; then pass "$name"; else failure "$name" "$*"; fi; }
 
 cat > "$t/stubs/gh" << 'EOF'
 #!/usr/bin/env bash
@@ -109,15 +108,13 @@ esac
 EOF
 chmod 755 "$t/stubs/gh"
 
-# key <name>: a test key pair without a password, $t/<name>.pub and $t/<name>.key. Ed25519 (RW…),
-# the only kind HELPER_PUBKEY and Ubuntu's minisign take: minisign 2 makes an SLH-DSA key unless -E
-# asks for Ed25519; minisign 0.11 has no -E and makes Ed25519 only. Another kind stops the tests here.
+# key <name>: a test key pair, $t/<name>.pub and $t/<name>.key, Ed25519 (RW…), the only kind HELPER_PUBKEY
+# and Ubuntu's minisign take. minisign 2 makes SLH-DSA unless -E; minisign 0.11 has no -E, only Ed25519.
 keygen=(minisign -G -W)
 if grep -q '^-E ' <<< "$(minisign -h 2>&1)"; then keygen+=(-E); fi
 key() {
   "${keygen[@]}" -p "$t/$1.pub" -s "$t/$1.key" >/dev/null
-  check "test key $1: Ed25519 (RW…)" grep -qxE 'RW[A-Za-z0-9+/]{54}' "$t/$1.pub"
-  [ "$failed" -eq 0 ] || exit 1
+  grep -qxE 'RW[A-Za-z0-9+/]{54}' "$t/$1.pub" || { echo "test-release: test key $1 is not Ed25519 (RW…)" >&2; exit 1; }
 }
 key key
 # The copy's OS folders (bin/os-folders.sh), os the first: a manifest of each, and CI's server jobs
@@ -173,6 +170,7 @@ expect() {
   if [ "$code" -eq "$1" ] && [[ $out == *"$3"* ]]; then pass "$2"; else failure "$2" "exit $code, expected $1 and: $3
 $out"; fi
 }
+check() { local name=$1; shift; if "$@"; then pass "$name"; else failure "$name" "$*"; fi; }
 # reset: no draft, no release, no v9.9.9 and no build: what deleting a draft leaves too.
 reset() {
   rm -rf "$t/gh" "$repo/dist"
