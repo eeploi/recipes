@@ -14,18 +14,31 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The one Ubuntu 26.04 image both jobs' containers start from. D-9: the one helper release CI reads,
-# with the helper's release key (key id A2C97024AB6219A8), pinned here, not read next to the release.
+# D-9: the one helper release CI reads, with the helper's release key (key id A2C97024AB6219A8),
+# pinned here, not read next to the release.
 env:
-  UBUNTU_IMAGE: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
   HELPER_TAG: v1.6.0
   HELPER_PUBKEY: RWSoGWKrJHDJoknVaEcX3dz5ew9zWZPqae2Qn2d3M+SGxNBT99NZGiLA
 
 jobs:
-  # The files and the release build: bash -n, the layout, shellcheck, the report to eeploi, the
-  # release and its signatures, then each always step twice and each check in a fresh Ubuntu 26.04.
-  check:
+  # For each OS folder (bin/os-folders.sh), its entry below: the files and the release build: bash -n,
+  # the layout, shellcheck, the report to eeploi, the release and its signatures, then each always
+  # step twice and each check in a fresh container of the OS's image.
+  check-os:
+    name: check (${{ matrix.target.os }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # One entry for each OS folder: its name and the image CI's containers start from, pinned.
+        # bin/check-layout.sh checks there is one for each OS folder and no other, so a second OS
+        # folder is one more entry. The server job takes the same entries.
+        target: &targets
+          - os: ubuntu-26.04
+            image: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+    env:
+      RECIPES_OS: ${{ matrix.target.os }}
+      OS_IMAGE: ${{ matrix.target.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,8 +48,9 @@ jobs:
       - name: bash -n on every .sh and bin/release
         run: git ls-files '*.sh' bin/release | xargs -n1 bash -n
 
-      # bin/check-layout.sh: every file in ubuntu-*/steps and ubuntu-*/bootstrap has a path the
-      # helper takes (each part [A-Za-z0-9_][A-Za-z0-9._-]*), exists and is no link; each step sets
+      # bin/check-layout.sh: an OS folder, and one entry above for each; every file in each OS
+      # folder's steps and bootstrap has a path the helper takes (each part
+      # [A-Za-z0-9_][A-Za-z0-9._-]*), exists and is no link; each step sets
       # STEP=, has its check (but the three in NO_CHECK, first-boot/00-helper.sh,
       # first-boot/04-admin-user.sh and first-boot/11-report.sh),
       # one marker in markers and a row in the README's step table; the user data calls the helper;
@@ -69,7 +83,7 @@ jobs:
           bin/render.sh --bootstrap > "$RUNNER_TEMP/user-data.sh"
           shellcheck -e SC1091 "$RUNNER_TEMP/user-data.sh"
           mkdir "$RUNNER_TEMP/release"
-          grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps | while read -r step; do
+          grep -E '/[0-9]{2}-[^/]*\.sh$' "$RECIPES_OS/steps" | while read -r step; do
             bin/render.sh --release-step "$step" > "$RUNNER_TEMP/release/${step//\//_}"
           done
           shellcheck -e SC1091,SC2034 "$RUNNER_TEMP"/release/*
@@ -81,7 +95,7 @@ jobs:
           shellcheck -e SC1091 "$RUNNER_TEMP/checks.sh"
 
       - name: shellcheck, bin/, the fingerprint and the probes
-        run: shellcheck bin/release bin/*.sh stack/fingerprint.sh stack/*.probe.sh ubuntu-*/*.probe.sh
+        run: shellcheck bin/release bin/*.sh stack/fingerprint.sh stack/*.probe.sh "$RECIPES_OS"/*.probe.sh
 
       # The first boot's report to eeploi, against a fake eeploi with a short cap: taken, refused,
       # kept trying while eeploi is down or can't be reached, and never the token in the output; step
@@ -99,11 +113,11 @@ jobs:
           bin/build-release.sh 99.0.0 0.1.0 example
           git tag v99.0.3
           bin/build-release.sh 99.0.3 0.1.0 generic
-          diff <(awk '$1 == "step" { print $NF }' dist/99.0.3/recipes-99.0.3-generic-ubuntu-26.04.manifest) \
-            <(grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps | grep -vxF first-boot/00-image.sh)
-          if grep -q ' first-boot/00-image' dist/99.0.3/recipes-99.0.3-generic-ubuntu-26.04.manifest; then echo 'generic has the clean baseline'; exit 1; fi
-          manifest=dist/99.0.0/recipes-99.0.0-example-ubuntu-26.04.manifest
-          for step in $(grep -hE '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/bootstrap ubuntu-26.04/steps); do
+          diff <(awk '$1 == "step" { print $NF }' "dist/99.0.3/recipes-99.0.3-generic-$RECIPES_OS.manifest") \
+            <(grep -E '/[0-9]{2}-[^/]*\.sh$' "$RECIPES_OS/steps" | grep -vxF first-boot/00-image.sh)
+          if grep -q ' first-boot/00-image' "dist/99.0.3/recipes-99.0.3-generic-$RECIPES_OS.manifest"; then echo 'generic has the clean baseline'; exit 1; fi
+          manifest=dist/99.0.0/recipes-99.0.0-example-$RECIPES_OS.manifest
+          for step in $(grep -hE '/[0-9]{2}-[^/]*\.sh$' "$RECIPES_OS/bootstrap" "$RECIPES_OS/steps"); do
             check=${step%.sh}.check.sh
             [ ! -f "$check" ] || grep -q "^file [0-9a-f]\{64\} $check\$" "$manifest" || { echo "no $check in the manifest"; exit 1; }
           done
@@ -112,8 +126,8 @@ jobs:
           awk '$1 == "step" || $1 == "file" { print $2 "  " $NF }' "$manifest" > "$RUNNER_TEMP/sums"
           (cd "$RUNNER_TEMP/package" && sha256sum -c --quiet "$RUNNER_TEMP/sums")
           diff <(tar -tzf dist/99.0.0/recipes-99.0.0.tar.gz | grep -v '/$' | LC_ALL=C sort) <(awk '{ print $2 }' "$RUNNER_TEMP/sums" | LC_ALL=C sort)
-          diff <(awk '$1 == "step" { print $NF }' "$manifest") <(grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps)
-          diff <(awk '$1 == "file" && $NF ~ /\.probe\.sh$/ { print $NF }' "$manifest") <(grep -vE '^(#|$)' ubuntu-26.04/probes)
+          diff <(awk '$1 == "step" { print $NF }' "$manifest") <(grep -E '/[0-9]{2}-[^/]*\.sh$' "$RECIPES_OS/steps")
+          diff <(awk '$1 == "file" && $NF ~ /\.probe\.sh$/ { print $NF }' "$manifest") <(grep -vE '^(#|$)' "$RECIPES_OS/probes")
 
       # The release above, signed with a throwaway key: it verifies against that key, and fails
       # against the recipes key in minisign.pub, with a manifest signed by another key, a changed
@@ -127,8 +141,8 @@ jobs:
           minisign -G -W -p "$k/test.pub" -s "$k/test.key" > /dev/null
           minisign -G -W -p "$k/other.pub" -s "$k/other.key" > /dev/null
           d=dist/99.0.0
-          m=$d/recipes-99.0.0-example-ubuntu-26.04.manifest
-          minisign -S -s "$k/test.key" -m "$m" > /dev/null
+          m=$d/recipes-99.0.0-example-$RECIPES_OS.manifest
+          minisign -S -s "$k/test.key" -m "$d"/*.manifest > /dev/null
           verify() { RECIPES_PUB=${RECIPES_PUB:-$k/test.pub} bin/build-release.sh --verify 99.0.0 0.1.0 example 2>&1; }
           refused() {
             if out=$(verify); then echo "$out"; echo "verify took $1"; exit 1; fi
@@ -228,7 +242,7 @@ jobs:
             [ ! -e dist/99.0.2 ]
           done
           bin/build-release.sh 99.0.2 0.1.0 a "$long"
-          for provider in a "$long"; do [ -f "dist/99.0.2/recipes-99.0.2-$provider-ubuntu-26.04.manifest" ]; done
+          for provider in a "$long"; do [ -f "dist/99.0.2/recipes-99.0.2-$provider-$RECIPES_OS.manifest" ]; done
 
       # In a copy of the tree: an always step with a value the helper does not fill fails the
       # layout, and does not render to run on its own; so does a first-boot step of the release, and
@@ -265,12 +279,12 @@ jobs:
           sed -i 's/^web-server 9. Logs$/logs 9. Logs/' first-boot/start.sh
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a group eeploi does not know'; exit 1; fi
           echo "$out"
-          grep -qxF 'ubuntu-26.04/steps: runs the groups as: helper packages users ssh-firewall updates web-server logs web-server; not one after the other as: helper packages users ssh-firewall updates web-server' <<< "$out"
+          grep -qxF "$RECIPES_OS/steps: runs the groups as: helper packages users ssh-firewall updates web-server logs web-server; not one after the other as: helper packages users ssh-firewall updates web-server" <<< "$out"
           git checkout -q first-boot/start.sh
           sed -i 's/^users 2. Deploy user$/ssh-firewall 2. Deploy user/' first-boot/start.sh
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed the groups out of order'; exit 1; fi
           echo "$out"
-          grep -qxF 'ubuntu-26.04/steps: runs the groups as: helper packages ssh-firewall users ssh-firewall updates web-server; not one after the other as: helper packages users ssh-firewall updates web-server' <<< "$out"
+          grep -qxF "$RECIPES_OS/steps: runs the groups as: helper packages ssh-firewall users ssh-firewall updates web-server; not one after the other as: helper packages users ssh-firewall updates web-server" <<< "$out"
           git checkout -q first-boot/start.sh
           echo 'generic without first-boot/00-helper.sh' >> providers
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a provider without a step of the user data'; exit 1; fi
@@ -305,13 +319,13 @@ jobs:
           ln -s 09-logs.txt stack/09-logs.sh
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a link'; exit 1; fi
           echo "$out"
-          grep -qxF 'ubuntu-26.04/steps: stack/09-logs.sh is a link' <<< "$out"
+          grep -qxF "$RECIPES_OS/steps: stack/09-logs.sh is a link" <<< "$out"
           echo ': # a file' > stack/-x.sh
-          echo stack/-x.sh >> ubuntu-26.04/steps
+          echo stack/-x.sh >> "$RECIPES_OS/steps"
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed a path the helper refuses'; exit 1; fi
           echo "$out"
-          grep -qxF 'ubuntu-26.04/steps: stack/-x.sh is no path the helper takes: each part [A-Za-z0-9_][A-Za-z0-9._-]*' <<< "$out"
-          git checkout -q ubuntu-26.04/steps
+          grep -qxF "$RECIPES_OS/steps: stack/-x.sh is no path the helper takes: each part [A-Za-z0-9_][A-Za-z0-9._-]*" <<< "$out"
+          git checkout -q "$RECIPES_OS/steps"
           rm stack/-x.sh
           rm stack/09-logs.sh
           mv stack/09-logs.txt stack/09-logs.sh
@@ -350,23 +364,64 @@ jobs:
           for path in stack/-x.sh -stack/x.sh -stack/01-x.sh stack/.x.sh stack/../stack/values.sh 'stack/a b.sh'; do
             mkdir -p -- "$(dirname -- "$path")"
             [ -e "$path" ] || echo ': # a file' > "$path"
-            echo "$path" >> ubuntu-26.04/steps
+            echo "$path" >> "$RECIPES_OS/steps"
             commit
             refused "$path" "$path is no path the helper takes: each part [A-Za-z0-9_][A-Za-z0-9._-]*"
           done
           echo ': # a file' > stack/_x.y-z.sh
-          echo stack/_x.y-z.sh >> ubuntu-26.04/steps
+          echo stack/_x.y-z.sh >> "$RECIPES_OS/steps"
           commit
           bin/build-release.sh "99.1.$n" 0.1.0 example
-          grep -q ' stack/_x.y-z.sh$' "dist/99.1.$n/recipes-99.1.$n-example-ubuntu-26.04.manifest"
+          grep -q ' stack/_x.y-z.sh$' "dist/99.1.$n/recipes-99.1.$n-example-$RECIPES_OS.manifest"
           git reset -q --hard HEAD~1
-          for file in ubuntu-26.04/steps markers; do
+          for file in "$RECIPES_OS/steps" markers; do
             printf '# a\0b\n' >> "$file"
             commit
             refused "a NUL in $file" "$file in v99.1.$n holds a NUL"
           done
 
-      # Each always step in markers runs twice in a fresh Ubuntu 26.04 with systemd running, so a
+      # In a copy of the tree, a second OS folder, made up (example-1.0), with the lists of this one,
+      # and its entry in CI: no script changes. Its layout passes; render.sh asks which OS folder,
+      # takes each with RECIPES_OS, and fills {version} with its VERSION_ID; the release has a
+      # manifest per provider for each OS folder, with its target and the same lines else, and one
+      # package. A folder with a name the helper never reads (Example-3.0), or without a list of
+      # steps (example-2.0), is no OS folder. Without its entry in CI, the layout fails.
+      - name: release, a second OS folder
+        run: |
+          git worktree add -q --detach "$RUNNER_TEMP/second" HEAD
+          cd "$RUNNER_TEMP/second"
+          mkdir example-1.0 Example-3.0 example-2.0
+          cp "$RECIPES_OS/steps" "$RECIPES_OS/bootstrap" "$RECIPES_OS/probes" example-1.0/
+          cp "$RECIPES_OS/steps" Example-3.0/
+          cp "$RECIPES_OS/bootstrap" example-2.0/
+          both=$(printf '%s\n' example-1.0 "$RECIPES_OS" | LC_ALL=C sort)
+          diff <(. bin/os-folders.sh && os_folders) <(echo "$both")
+          if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed an OS folder without its entry in CI'; exit 1; fi
+          echo "$out"
+          grep -qxF ".github/workflows/ci.yml: its OS entries ($RECIPES_OS) are not the OS folders (${both//$'\n'/ }): one - os: line for each" <<< "$out"
+          awk -v os="$RECIPES_OS" '{ print } $1 == "-" && $2 == "os:" && $3 == os {
+            entry = $0; sub(/os: .*/, "os: example-1.0", entry); getline; print; print entry; print }' \
+            .github/workflows/ci.yml > "$RUNNER_TEMP/ci.yml"
+          mv "$RUNNER_TEMP/ci.yml" .github/workflows/ci.yml
+          bin/check-layout.sh
+          if out=$(env -u RECIPES_OS bin/render.sh 2>&1); then echo 'render.sh chose one of two OS folders'; exit 1; fi
+          [ "$out" = "set RECIPES_OS to one of the OS folders: ${both//$'\n'/ }" ]
+          if RECIPES_OS=Example-3.0 bin/render.sh > /dev/null; then echo 'render.sh took a folder that is no OS folder'; exit 1; fi
+          RECIPES_OS=example-1.0 bin/render.sh > "$RUNNER_TEMP/example-1.0.sh"
+          grep -qF '[ "$VERSION_ID" = "1.0" ]' "$RUNNER_TEMP/example-1.0.sh"
+          git add -A
+          git -c user.name=CI -c user.email=ci@example.invalid commit -qm 'A second OS folder'
+          git tag v99.2.0
+          bin/build-release.sh 99.2.0 0.1.0 example generic
+          [ "$(ls dist/99.2.0 | wc -l)" -eq 5 ]
+          for provider in example generic; do
+            for os in example-1.0 "$RECIPES_OS"; do
+              [ "$(sed -n 3p "dist/99.2.0/recipes-99.2.0-$provider-$os.manifest")" = "target $provider $os" ]
+            done
+            diff <(sed 3d "dist/99.2.0/recipes-99.2.0-$provider-example-1.0.manifest") <(sed 3d "dist/99.2.0/recipes-99.2.0-$provider-$RECIPES_OS.manifest")
+          done
+
+      # Each always step in markers runs twice in a fresh container of the OS with systemd running, so a
       # step reloads a running service as on a live server, then its check (bin/run-twice.sh), with
       # only the values the helper fills and as the helper runs it: from /, with its PATH and a
       # clean environment. A step whose second run changes /etc fails. The host's kernel modules are mounted
@@ -387,16 +442,16 @@ jobs:
       # failed, during whichever step runs then. A container has no console to log in on.
       - name: always steps, twice, then their checks
         run: |
-          docker build --build-arg UBUNTU_IMAGE -t twice - <<'DOCKERFILE'
-          ARG UBUNTU_IMAGE
-          FROM $UBUNTU_IMAGE
+          docker build --build-arg OS_IMAGE -t twice - <<'DOCKERFILE'
+          ARG OS_IMAGE
+          FROM $OS_IMAGE
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
                 fail2ban nginx needrestart unattended-upgrades kmod logrotate openssl cloud-init ufw procps \
             && useradd -m deploy \
             && systemctl mask getty.target
           CMD ["/sbin/init"]
           DOCKERFILE
-          docker run -d --name twice --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+          docker run -d --name twice -e RECIPES_OS --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v "$PWD:/recipes:ro" -v /lib/modules:/lib/modules:ro -w /recipes twice
           timeout 120 bash -c 'until docker exec twice systemctl is-system-running 2>/dev/null | grep -qE "^(running|degraded)$"; do sleep 2; done'
           docker exec twice bash -euc '
@@ -816,7 +871,7 @@ jobs:
       # autoremove than before.
       - name: clean baseline, ModemManager's leftovers
         run: |
-          docker run --rm -v "$PWD:/recipes:ro" -w /recipes twice bash -euc '
+          docker run --rm -e RECIPES_OS -v "$PWD:/recipes:ro" -w /recipes twice bash -euc '
             apt-get update -q > /dev/null
             DEBIAN_FRONTEND=noninteractive apt-get install -yq modemmanager > /dev/null
             left() { apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort; }
@@ -840,8 +895,8 @@ jobs:
         run: |
           docker exec twice bash -euc '
             dropin=/etc/systemd/system/cloud-init-local.service.d/10-after-apparmor.conf
-            bin/render.sh --step ubuntu-26.04/00-cloud-init.sh > /tmp/step
-            bin/render.sh --check ubuntu-26.04/00-cloud-init.sh > /tmp/check
+            bin/render.sh --step "$RECIPES_OS/00-cloud-init.sh" > /tmp/step
+            bin/render.sh --check "$RECIPES_OS/00-cloud-init.sh" > /tmp/check
             bash /tmp/check
             fails() {
               if bash "${3:-/tmp/check}" 2> /tmp/out; then echo "check passed with $1"; exit 1; fi
@@ -884,19 +939,19 @@ jobs:
       # sleep stubbed: a sync error is tried again for ten minutes, another error stops at once
       # (bin/test-php-source.sh).
       - name: PHP source, apt-get update tried again
-        run: docker run --rm -v "$PWD:/recipes:ro" -w /recipes twice bin/test-php-source.sh
+        run: docker run --rm -e RECIPES_OS -v "$PWD:/recipes:ro" -w /recipes twice bin/test-php-source.sh
 
       # The first boot's values in a fresh container: written root's and 0600 by the user data from
       # one base64 string, read by first-boot/start.sh as given and never as bash; a value with a
       # quote, a newline and a here-document's end line runs nothing; the file refused, and deleted,
       # when it or a value is wrong; a failure reported once a server (bin/test-first-boot.sh).
       - name: first boot, its values
-        run: docker run --rm -v "$PWD:/recipes:ro" -w /recipes twice bin/test-first-boot.sh
+        run: docker run --rm -e RECIPES_OS -v "$PWD:/recipes:ro" -w /recipes twice bin/test-first-boot.sh
 
-      # Each probe in a fresh Ubuntu 26.04, with none of the software: no lines and no error, but
-      # from apt and the kernel, which every Ubuntu has; /etc as it was (bin/test-probes.sh).
+      # Each probe in a fresh container of the OS's image, with none of the software: no lines and no
+      # error, but from apt and the kernel, which every Ubuntu has; /etc as it was (bin/test-probes.sh).
       - name: probes, without the software
-        run: docker run --rm -v "$PWD:/recipes:ro" -w /recipes "$UBUNTU_IMAGE" bin/test-probes.sh --empty-except apt,kernel
+        run: docker run --rm -e RECIPES_OS -v "$PWD:/recipes:ro" -w /recipes "$OS_IMAGE" bin/test-probes.sh --empty-except apt,kernel
 
       # The fingerprint prints only known facts, in the container and on the runner, a real VM,
       # and leaves /etc as it was.
@@ -913,22 +968,39 @@ jobs:
           done
           docker exec twice bin/etc-state.sh | diff "$RUNNER_TEMP/etc.before" -
 
+  # The check main's rules require, under one name however many OS folders there are: each OS
+  # folder's check passed. It runs when one failed or was cancelled too, and then fails.
+  check:
+    needs: check-os
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: each OS folder's check passed
+        env:
+          RESULT: ${{ needs.check-os.result }}
+        run: '[ "$RESULT" = success ] || { echo "check-os: $RESULT"; exit 1; }'
+
   # A whole server, as eeploi builds one, then the helper's own recipe-run on a release built here:
   # every step and check of the release runs as on a live server, with the helper's PATH and clean
   # environment, and the run must end "result ok", twice. The helper is release HELPER_TAG, with a
   # test key for the recipes key and a local HTTPS server for GitHub's releases: those two lines only.
-  # Twice: with Ubuntu's own PHP, and with a PHP from packages.sury.org, so its pinned key is tested.
+  # For each OS folder, its entry above, twice: with Ubuntu's own PHP, and with a PHP from
+  # packages.sury.org, so its pinned key is tested. bin/release asks for each of these jobs by name.
   server:
+    name: server (${{ matrix.target.os }}, ${{ matrix.php }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30 # a step that hangs fails here, not after 6 hours
     strategy:
       fail-fast: false
       matrix:
-        # D-7: 8.4 stands for every sury.org PHP.
+        target: *targets
+        # D-7: 8.4 stands for every sury.org PHP. The same as CI_SERVER_PHP in bin/release.
         php: ['8.5', '8.4']
     env:
       GH_TOKEN: ${{ github.token }}
       RENDER_PHP: ${{ matrix.php }}
+      RECIPES_OS: ${{ matrix.target.os }}
+      OS_IMAGE: ${{ matrix.target.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -969,12 +1041,12 @@ jobs:
         run: |
           git tag v99.0.0
           bin/build-release.sh 99.0.0 "$HELPER_VERSION" example
-          minisign -S -s "$RUNNER_TEMP/keys/test.key" -m dist/99.0.0/recipes-99.0.0-example-ubuntu-26.04.manifest > /dev/null
+          minisign -S -s "$RUNNER_TEMP/keys/test.key" -m "dist/99.0.0/recipes-99.0.0-example-$RECIPES_OS.manifest" > /dev/null
           mkdir -p "$RUNNER_TEMP/www"
           cp -R dist/99.0.0 "$RUNNER_TEMP/www/v99.0.0"
           ls -l "$RUNNER_TEMP/www/v99.0.0"
 
-      # A fresh Ubuntu 26.04 with what a cloud image brings that the steps use: systemd, SSH, sudo,
+      # A fresh container of the OS with what a cloud image brings that the steps use: systemd, SSH, sudo,
       # logrotate, cloud-init. Before the first boot: a user of the image's own in sudo, which the
       # clean baseline deletes (first-boot/00-image.sh, D-32); the deploy user with CI's key; and the
       # helper where the user data's download leaves it, as {helper_download} is eeploi's to render.
@@ -989,9 +1061,9 @@ jobs:
       # the swap off and with another swappiness, and the step puts both right.
       - name: server, built
         run: |
-          docker build --build-arg UBUNTU_IMAGE -t server - <<'DOCKERFILE'
-          ARG UBUNTU_IMAGE
-          FROM $UBUNTU_IMAGE
+          docker build --build-arg OS_IMAGE -t server - <<'DOCKERFILE'
+          ARG OS_IMAGE
+          FROM $OS_IMAGE
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
                 openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init curl minisign
           CMD ["/sbin/init"]
@@ -999,7 +1071,7 @@ jobs:
           # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
           # the container's overlay.
           touch "$RUNNER_TEMP/eeploi-swap"
-          docker run -d --name server -e RENDER_PHP --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+          docker run -d --name server -e RENDER_PHP -e RECIPES_OS --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v "$PWD:/recipes:ro" -v "$RUNNER_TEMP/helper/ci:/helper:ro" -v "$RUNNER_TEMP/www:/www:ro" \
             -v /lib/modules:/lib/modules:ro -w /recipes server
           timeout 120 bash -c 'until docker exec server systemctl is-system-running 2>/dev/null | grep -qE "^(running|degraded)$"; do sleep 2; done'
@@ -1051,7 +1123,7 @@ jobs:
               echo "the user data: exit $rc"; ps -ef --forest; systemctl list-jobs --no-pager || true
               tail -n 60 /var/log/apt/term.log /var/log/dpkg.log || true; cat /root/reports || true; exit "$rc"; }
             cat /root/user-data.log
-            grep -qx "first-boot 99.0.0 example ubuntu-26.04" /root/user-data.log
+            grep -qx "first-boot 99.0.0 example $RECIPES_OS" /root/user-data.log
             grep -qx "result ok" /root/user-data.log
             if grep -E "^step (failed|skipped) |^check failed " /root/user-data.log; then echo "a step or check failed"; exit 1; fi
             grep -qx "release 99.0.0" /var/lib/eeploi/recipes/state
@@ -1090,7 +1162,7 @@ jobs:
             chmod -x /usr/local/bin/composer
             if out=$(run); then echo "$out"; echo "recipe-run passed without composer"; exit 1; fi
             echo "$out"
-            grep -qxF "check failed ubuntu-26.04/01-packages.check.sh" <<< "$out"
+            grep -qxF "check failed $RECIPES_OS/01-packages.check.sh" <<< "$out"
             [ "$(tail -n 1 <<< "$out")" = "result failed" ]
             chmod +x /usr/local/bin/composer'
 
@@ -1399,7 +1471,7 @@ jobs:
       # and no update notice.
       - name: server, npm
         run: |
-          pin=$(sed -n 's/^NPM_VERSION=//p' ubuntu-26.04/01-packages.sh)
+          pin=$(sed -n 's/^NPM_VERSION=//p' "$RECIPES_OS/01-packages.sh")
           [[ $pin =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no one NPM_VERSION in step 1: $pin"; exit 1; }
           docker exec server runuser -u deploy -- env -i HOME=/home/deploy PATH=/usr/local/bin:/usr/bin:/bin PIN="$pin" bash -euc '
             cd
@@ -1414,7 +1486,7 @@ jobs:
         run: |
           docker exec server bash -euc '
             npmrc=/usr/local/lib/node_modules/npm/npmrc
-            bin/render.sh --check ubuntu-26.04/01-packages.sh > /root/check
+            bin/render.sh --check "$RECIPES_OS/01-packages.sh" > /root/check
             cp "$npmrc" /root/npmrc
             echo globalignorefile=/etc/npmignore >> "$npmrc"
             if bash /root/check; then echo "check passed with globalignorefile"; exit 1; fi
@@ -1434,7 +1506,7 @@ jobs:
       # another one and of none, makes it root's and 0755 again, and a second run leaves it the same.
       - name: server, Composer
         run: |
-          pin=$(sed -n 's/^COMPOSER_VERSION=//p' ubuntu-26.04/01-packages.sh)
+          pin=$(sed -n 's/^COMPOSER_VERSION=//p' "$RECIPES_OS/01-packages.sh")
           [[ $pin =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no one COMPOSER_VERSION in step 1: $pin"; exit 1; }
           docker exec server runuser -u deploy -- env -i HOME=/home/deploy PATH=/usr/local/bin:/usr/bin:/bin PIN="$pin" bash -euc '
             cd
@@ -1443,13 +1515,13 @@ jobs:
             [[ $out == "Composer version $PIN "* ]]'
           docker exec server bash -euc '
             composer=/usr/local/bin/composer
-            { sed -n "/^pinned_download() {\$/,/^}\$/p" ubuntu-26.04/01-packages.sh
-              sed -n "/^# Composer: /,/^chmod 755 \"\$COMPOSER\"\$/p" ubuntu-26.04/01-packages.sh; } > /root/composer.sh
+            { sed -n "/^pinned_download() {\$/,/^}\$/p" "$RECIPES_OS/01-packages.sh"
+              sed -n "/^# Composer: /,/^chmod 755 \"\$COMPOSER\"\$/p" "$RECIPES_OS/01-packages.sh"; } > /root/composer.sh
             grep -qx "pinned_download() {" /root/composer.sh
             grep -q "^COMPOSER_SHA256=" /root/composer.sh
             grep -qx "chmod 755 \"\$COMPOSER\"" /root/composer.sh
             run() { bash -euo pipefail "$1"; }
-            bin/render.sh --check ubuntu-26.04/01-packages.sh > /root/check
+            bin/render.sh --check "$RECIPES_OS/01-packages.sh" > /root/check
             bash /root/check
             cp "$composer" /root/composer.phar
             sed "s/^COMPOSER_SHA256=.*/COMPOSER_SHA256=$(printf "%064d" 0)/" /root/composer.sh > /root/composer-bad.sh
@@ -1487,14 +1559,14 @@ jobs:
         run: |
           docker exec server bash -euc '
             pkg=/usr/local/lib/node_modules/npm/package.json
-            { sed -n "/^pinned_download() {\$/,/^}\$/p" ubuntu-26.04/01-packages.sh
-              sed -n "/^NPM_VERSION=/,/^mv -f \"\$NPMRC_TMP\" \"\$NPMRC\"\$/p" ubuntu-26.04/01-packages.sh; } > /root/npm.sh
+            { sed -n "/^pinned_download() {\$/,/^}\$/p" "$RECIPES_OS/01-packages.sh"
+              sed -n "/^NPM_VERSION=/,/^mv -f \"\$NPMRC_TMP\" \"\$NPMRC\"\$/p" "$RECIPES_OS/01-packages.sh"; } > /root/npm.sh
             grep -qx "pinned_download() {" /root/npm.sh
             grep -q "^NPM_SHA256=" /root/npm.sh
             grep -qx "mv -f \"\$NPMRC_TMP\" \"\$NPMRC\"" /root/npm.sh
             run() { bash -euo pipefail "$1"; }
             notmp() { if compgen -G "/tmp/tmp.*.tgz"; then echo "a temp file is left"; exit 1; fi; }
-            bin/render.sh --check ubuntu-26.04/01-packages.sh > /root/check
+            bin/render.sh --check "$RECIPES_OS/01-packages.sh" > /root/check
             bash /root/check
             cp "$pkg" /root/npm-package.json
             sed "s/^NPM_SHA256=.*/NPM_SHA256=$(printf "%064d" 0)/" /root/npm.sh > /root/npm-bad.sh
@@ -1516,7 +1588,7 @@ jobs:
         run: |
           docker exec server bash -euc '
             key=/etc/apt/keyrings/sury-php.asc src=/etc/apt/sources.list.d/sury-php.sources
-            bin/render.sh --check ubuntu-26.04/01-packages.sh > /root/check
+            bin/render.sh --check "$RECIPES_OS/01-packages.sh" > /root/check
             bash /root/check
             cp "$key" "$src" /root/
             fails() { if bash /root/check > /dev/null 2>&1; then echo "check passed with $1"; exit 1; fi; cp /root/sury-php.asc "$key"; cp /root/sury-php.sources "$src"; }

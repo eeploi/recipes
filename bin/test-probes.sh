@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs each probe in ubuntu-26.04/probes twice, as root, as the helper runs it, and fails one that
-# exits non-zero, writes to stderr, prints a line that is not "<key> <value>" (key a-z, 0-9, _ and
-# -; value printable, no space at its end), prints a secret, or changes /etc, fail2ban or nginx.
+# Runs each probe in the OS folder's probes (RECIPES_OS, or the only one: bin/os-folders.sh) twice,
+# as root, as the helper runs it, and fails one that exits non-zero, writes to stderr, prints a line
+# that is not "<key> <value>" (key a-z, 0-9, _ and -; value printable, no space at its end), prints
+# a secret, or changes /etc, fail2ban or nginx.
 # Its --safe gives names only, one per line, nothing on stderr. For CI only.
 # Usage: bin/test-probes.sh [--secret TEXT]... [--expect NAME:REGEX]... [--empty-except NAME,...]
 #   --secret TEXT            TEXT is in no probe's output, stdout or stderr
@@ -10,6 +11,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
+# shellcheck source=bin/os-folders.sh
+. bin/os-folders.sh
+os=$(os_folder) || exit 2
 
 secrets=()
 expects=()
@@ -63,7 +67,7 @@ while IFS= read -r file; do
   [ "$rc" -eq 0 ] || bad "$file" "--safe exits $rc"
   [ ! -s "$tmp/$name.err" ] || bad "$file" "--safe writes to stderr"
   if grep -vnE '^[^[:space:]]+$' "$tmp/$name.safe"; then bad "$file" "--safe prints the lines above, not one name each"; fi
-done < <(grep -vE '^(#|$)' ubuntu-26.04/probes)
+done < <(grep -vE '^(#|$)' "$os/probes")
 state > "$tmp/after"
 diff "$tmp/before" "$tmp/after" || bad probes "changed the server"
 

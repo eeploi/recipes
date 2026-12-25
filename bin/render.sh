@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Prints what a server runs, with example values, for CI and for a look.
 # - With no option, the whole first boot as one script, so shellcheck sees the code as it runs: the
-#   user data (ubuntu-26.04/bootstrap), with its call to eeploi-helper (first-boot/run.sh) replaced
-#   by the values and the steps of the release (ubuntu-26.04/steps) in order, an empty line between
-#   each file.
+#   user data (OS/bootstrap), with its call to eeploi-helper (first-boot/run.sh) replaced by the
+#   values and the steps of the release (OS/steps) in order, an empty line between each file.
+#   OS is the OS folder (bin/os-folders.sh): RECIPES_OS, or the only one there is.
 # - --bootstrap: the user data, as eeploi renders it.
 # - --release-step FILE: one step of the release as eeploi-helper runs it at a first boot: start.sh,
 #   the values, first-boot/start.sh, then the step under set -euo pipefail, with only the values the
@@ -19,13 +19,17 @@
 # step 1 add no other source), provider example, release 99.0.0, an example admin user (owner) with
 # a throwaway key and the SHA-512 hash of "password", documentation addresses for eeploi's own and
 # Cloudflare's. RENDER_REPORT_URL sets the report URL, RENDER_TRUSTED_IPS eeploi's addresses (step
-# 6's own tests try others) and RENDER_ADMIN=none leaves out the admin user, all for CI.
+# 6's own tests try others) and RENDER_ADMIN=none leaves out the admin user, all for CI. {version}
+# is the OS folder's VERSION_ID, as the helper fills it from os-release.
 # The user data gets the first boot's values as eeploi gives them: the whole first-boot.conf as one
 # base64 string ({values}).
 # Usage: bin/render.sh [--bootstrap | --release-step FILE | --step FILE | --checks | --check FILE]
 # D-33: the user data, then the release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=bin/os-folders.sh
+. bin/os-folders.sh
+os=$(os_folder) || exit 2
 
 mode=${1:-}
 step=${2:-}
@@ -56,7 +60,7 @@ values_b64=$(first_boot_conf | base64 | tr -d '\n')
 # The values the helper fills, on a live server and in the release at a first boot: the only ones in
 # --step of an always step and in --release-step. bin/check-layout.sh renders each always step with
 # --step, so this is the one list of them.
-helper_values="s/\{user\}/deploy/g; s/\{port\}/10022/g; s/\{php\}/$php/g; s/\{version\}/26.04/g; s/\{name\}/shop.example/g"
+helper_values="s/\{user\}/deploy/g; s/\{port\}/10022/g; s/\{php\}/$php/g; s/\{version\}/${os#*-}/g; s/\{name\}/shop.example/g"
 
 # --step on a step that isn't always: the first boot's values, as first-boot/start.sh leaves them.
 helper_only=0
@@ -90,7 +94,7 @@ emit() {
 entries() { grep -vE '^(#|$)' "$1" || true; }
 
 # The files the release runs in front of each step: the entries of its list that are no step.
-release_start() { entries ubuntu-26.04/steps | grep -vE '/[0-9]{2}-[^/]*\.sh$'; }
+release_start() { entries "$os/steps" | grep -vE '/[0-9]{2}-[^/]*\.sh$'; }
 
 if [ "$mode" = --release-step ]; then
   while IFS= read -r file; do emit "$file"; done < <(release_start)
@@ -116,7 +120,7 @@ if [ "$mode" = --step ]; then
 fi
 
 if [ "$mode" = --bootstrap ]; then
-  while IFS= read -r file; do emit "$file"; done < <(entries ubuntu-26.04/bootstrap)
+  while IFS= read -r file; do emit "$file"; done < <(entries "$os/bootstrap")
   exit "$left"
 fi
 
@@ -143,8 +147,8 @@ trap 'echo "  $BASH_COMMAND" >&2' ERR
 OPEN
     render "$check"
     echo "); result \$? $check"
-  done < <({ entries ubuntu-26.04/bootstrap; entries ubuntu-26.04/steps; } | awk '!seen[$0]++')
-  [ "$mode" != --check ] || [ "$found" -eq 1 ] || { echo "$step has no check in ubuntu-26.04/bootstrap or steps" >&2; exit 2; }
+  done < <({ entries "$os/bootstrap"; entries "$os/steps"; } | awk '!seen[$0]++')
+  [ "$mode" != --check ] || [ "$found" -eq 1 ] || { echo "$step has no check in $os/bootstrap or steps" >&2; exit 2; }
   # shellcheck disable=SC2016 # the $ is for the checks script
   echo 'exit "$fail"'
   exit "$left"
@@ -155,9 +159,9 @@ while IFS= read -r file; do
   if [ "$file" = first-boot/run.sh ]; then
     # The values, as the helper puts them in front of each step.
     emit stack/values.sh
-    while IFS= read -r release; do emit "$release"; done < <(entries ubuntu-26.04/steps | grep -E '/[0-9]{2}-[^/]*\.sh$')
+    while IFS= read -r release; do emit "$release"; done < <(entries "$os/steps" | grep -E '/[0-9]{2}-[^/]*\.sh$')
   else
     emit "$file"
   fi
-done < <(entries ubuntu-26.04/bootstrap)
+done < <(entries "$os/bootstrap")
 exit "$left"

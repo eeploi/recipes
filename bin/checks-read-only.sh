@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Runs each check in ubuntu-26.04/steps on its own, as root in a throwaway container, and fails one
-# that changes /etc, or stops, starts or restarts fail2ban or nginx, whether the check passes or
+# Runs each check in the OS folder's steps on its own, as root in a throwaway container, and fails
+# one that changes /etc, or stops, starts or restarts fail2ban or nginx, whether the check passes or
 # not: a check is read-only. A check that fails stops at its failing line, so lines after it are not
-# tested here. For CI only.
+# tested here. The OS folder: RECIPES_OS, or the only one (bin/os-folders.sh). For CI only.
 # Usage: bin/checks-read-only.sh [FILE...]   the checks of those steps instead of all
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=bin/os-folders.sh
+. bin/os-folders.sh
+os=$(os_folder) || exit 2
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -31,6 +34,6 @@ while IFS= read -r file; do
     echo "$check: changed the server"
     fail=1
   fi
-done < <(if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; else grep -E '/[0-9]{2}-[^/]*\.sh$' ubuntu-26.04/steps; fi)
+done < <(if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; else grep -E '/[0-9]{2}-[^/]*\.sh$' "$os/steps"; fi)
 
 exit "$fail"

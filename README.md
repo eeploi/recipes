@@ -19,7 +19,9 @@ A new server runs a small script once, as root, at its first boot (cloud-init us
 | `stack/` | The steps every Ubuntu release shares: apt retries, the deploy user, sudo, SSH, the firewall, fail2ban, updates, nginx, logs, start; and their probes |
 | `ubuntu-26.04/` | What differs per Ubuntu release: the user data (`bootstrap`), the list of steps (`steps`), the list of probes (`probes`), cloud-init's start after AppArmor (`00-cloud-init.sh`), the packages (`01-packages.sh`), with the source for another PHP version than Ubuntu's, and their probes |
 | `first-boot/` | Only at a first boot: the first boot's values, the report of a failed step and the step reports, the root password lock, the clean baseline (what the provider's image added), the swap file, the helper download and the call to it, the owner's admin user, the first updates and the report of the host keys and addresses |
-| `bin/` | Not part of a server's script: the layout check, the render of the steps that shellcheck reads, the run of each `always` step twice (CI), the test that each check is read-only (CI), the test of the report to eeploi (CI), the test of the PHP source's retry (CI), the tests of the probes and of the helper's server report (CI), the test of the admin user (CI), the release command and its build, and the test of the release command against a fake GitHub (CI) |
+| `bin/` | Not part of a server's script: the rule for an OS folder, the layout check, the render of the steps that shellcheck reads, the run of each `always` step twice (CI), the test that each check is read-only (CI), the test of the report to eeploi (CI), the test of the PHP source's retry (CI), the tests of the probes and of the helper's server report (CI), the test of the admin user (CI), the release command and its build, and the test of the release command against a fake GitHub (CI) |
+
+`ubuntu-26.04/` is an OS folder: a top-level folder named `ID-VERSION_ID`, as eeploi-helper reads them from the server's os-release, with a list of steps (`steps`). Every script in `bin/` takes that rule from `bin/os-folders.sh`, and CI tests each OS folder in the image of its one entry in `ci.yml`, so a second OS folder needs no script change. A script that works on one OS folder takes the only one there is, or the one `RECIPES_OS` names.
 
 ## Decisions
 
@@ -90,26 +92,27 @@ A probe, one per piece of software, prints the settings in effect, for a report.
 
 ## CI
 
-Two jobs run on every pull request and every push to `main`.
+Two jobs run for each OS folder, on every pull request and every push to `main`, in the image of its entry in `ci.yml`. `check` passes when every OS folder's check passed.
 Each test case is a comment in `.github/workflows/ci.yml`, next to the step that runs it.
 
-- **`check`**: the files, the release build and each step on its own.
+- **`check (OS)`**: the files, the release build and each step on its own.
   Every `.sh` passes `bash -n`, and shellcheck passes on the scripts `bin/render.sh` makes from the steps (they are fragments): the whole first boot, the user data and each step as the helper runs it; on the checks and on `bin/`.
   The layout holds: `bin/check-layout.sh` says what it checks, step 1 and its check pinning the same Composer and npm among it.
   Every `minisign -V` takes only a prehashed signature.
   The first boot's report to eeploi works against a fake eeploi, and step 11 sends it over IPv4, with the server's IPv6 and without one. Step reports and the failure report go over IPv4 too.
   The first boot's values are written root's and 0600, read as given and never as bash, refused when the file or a value is wrong, and a failure is reported once a server.
   A release builds from a tag, matches its manifest, and refuses what the helper would refuse; `generic`'s manifest has every step but the clean baseline.
+  A second, made-up OS folder, with no script changed, passes the layout once CI has its entry, and its release has a manifest per provider for each OS folder.
   `--verify` takes only a release that is unchanged and signed, prehashed, with the right key.
   The key in `minisign.pub` is `RECIPES_PUBKEY` in the helper release CI pins (`HELPER_TAG`), and the provider name rule in `bin/` is the one `recipe-run` checks there.
   The values `bin/release` reads from the commit (`bin/release-values.sh`) read from this tree: one `HELPER_TAG` line, one `HELPER_PUBKEY` line and the providers.
-  In a fresh Ubuntu 26.04 container, each `always` step runs twice as the helper runs it, leaves `/etc` the same on the second run, fails no unit, and passes its check.
+  In a fresh container of the OS, each `always` step runs twice as the helper runs it, leaves `/etc` the same on the second run, fails no unit, and passes its check.
   Each check is read-only, and where `ci.yml` tests it, fails without what its step writes.
   Step 0 refuses a provider the helper refuses and writes nothing.
   The clean baseline, run twice, removes an image's users, cloud-init's sudo rule, droplet-agent's apt source, swap files in fstab and sysctl files no package owns, and deletes no user made after it.
   The fingerprint prints only known facts.
-  In a fresh Ubuntu 26.04 container without the software, each probe prints nothing but the apt and kernel ones, and no error.
-- **`server`**: a whole server, built from the user data as eeploi renders it, passes the helper's own `recipe-run`, with Ubuntu's own PHP and with a PHP from packages.sury.org.
+  In a fresh container of the OS without the software, each probe prints nothing but the apt and kernel ones, and no error.
+- **`server (OS, PHP)`**: a whole server, built from the user data as eeploi renders it, passes the helper's own `recipe-run`, with Ubuntu's own PHP and with a PHP from packages.sury.org.
   The first boot runs every step of the release, each as a script of its own, then every check, and reports the host keys once, with no failure; its values file is gone after it.
   The helper is the release CI pins, with only its recipes key and its release address changed for a test key and a local server.
   `recipe-run` on a release built in CI ends `result ok` twice, the second time with every step the same, and fails when a check fails.
@@ -179,9 +182,9 @@ It first shows an overview: the previous version (the highest `v*` tag on GitHub
 - **Version:** no tag `vVERSION`, no release and no draft of it yet, and `VERSION` higher than every `v*` tag, compared as numbers: releases only go up. A draft left by a run that stopped stops here, with how to check and delete it.
 - **CHANGELOG:** `## VERSION` right after an empty `## Unreleased`, with lines under it.
 - **Helper:** release `vMIN_HELPER` of eeploi-helper is published, its `eeploi-helper` verifies against `HELPER_PUBKEY` in CI's workflow (prehashed only) and says that version.
-- **CI:** CI's own run stands for the tests and shellcheck, nothing runs here. The latest `ci.yml` run of the push to `main` is on exactly this commit and passed, and its jobs `check`, `server (8.5)` and `server (8.4)` (`CI_JOBS` in `bin/release`) are each there once and passed. A job missing or renamed stops it: nothing found never counts as passed.
+- **CI:** CI's own run stands for the tests and shellcheck, nothing runs here. The latest `ci.yml` run of the push to `main` is on exactly this commit and passed, and its jobs `check` and, for each OS folder of the commit, `server (OS, 8.5)` and `server (OS, 8.4)` (`CI_SERVER_PHP` in `bin/release`) are each there once and passed. A job missing or renamed stops it: nothing found never counts as passed.
 - **Key, GitHub, folder:** the key's public key (`.pub` next to the secret key, `~/.minisign/eeploi-recipes.key` or `RECIPES_KEY`) is `minisign.pub`, immutable releases are on, and `dist/VERSION/` is free.
-- **Changes:** the commits since the previous release and how many files that go into a release changed (`stack/`, `first-boot/`, `ubuntu-*/`, `markers`, `providers`). Up to ten, their subjects, the pull request first (`#80 …`); more, the count and the `git log` command to see them. Never a diff. Text from a commit or from GitHub is printed as printable ASCII only.
+- **Changes:** the commits since the previous release and how many files that go into a release changed (`stack/`, `first-boot/`, the OS folders then and now, `markers`, `providers`). Up to ten, their subjects, the pull request first (`#80 …`); more, the count and the `git log` command to see them. Never a diff. Text from a commit or from GitHub is printed as printable ASCII only.
 
 `bin/release --check` stops there: nothing built, signed or published. Without it, it asks `Sign VERSION? [y/N]`, its only question, and on `y`:
 
@@ -192,7 +195,7 @@ It first shows an overview: the previous version (the highest `v*` tag on GitHub
 
 Last, `RELEASED eeploi-recipes VERSION` and the SHA-256 of each file. A run that stops before publishing leaves at most a draft, with no tag, and says so: check it, delete it (`gh release delete vVERSION -R eeploi/recipes`) and run again. Until it is gone, the checks stop on it. A run that stops before publishing also removes `dist/VERSION/`, so the next run finds it free. A run that stops after publishing has released the version, and says so.
 
-`bin/build-release.sh VERSION MIN_HELPER PROVIDER...` (it keeps its values: `bin/release` passes them) builds a release from its tag `vVERSION`, not from the working copy, in `dist/VERSION/`. `RECIPES_COMMIT` builds it from that commit instead, before the tag exists, as `bin/release` does; a tag `vVERSION` on another commit is refused, and the files are the same, byte for byte, as from a tag on that commit. It makes one package with every file a server runs (`recipes-VERSION.tar.gz`) and a manifest per provider and Ubuntu release (`recipes-VERSION-PROVIDER-ubuntu-26.04.manifest`), without the steps the provider leaves out in `providers`. It refuses a file that is not a plain file, such as a link, a path the helper refuses (each part must match `[A-Za-z0-9_][A-Za-z0-9._-]*`, so none starts with `-` or `.`), and a NUL in a list of steps or in `markers`, which bash would drop unseen. It signs nothing. The signature covers the whole manifest, and the manifest has the SHA-256 of every file.
+`bin/build-release.sh VERSION MIN_HELPER PROVIDER...` (it keeps its values: `bin/release` passes them) builds a release from its tag `vVERSION`, not from the working copy, in `dist/VERSION/`. `RECIPES_COMMIT` builds it from that commit instead, before the tag exists, as `bin/release` does; a tag `vVERSION` on another commit is refused, and the files are the same, byte for byte, as from a tag on that commit. It makes one package with every file a server runs (`recipes-VERSION.tar.gz`) and a manifest per provider and OS folder (`recipes-VERSION-PROVIDER-OS.manifest`, such as `recipes-0.18.0-hetzner-ubuntu-26.04.manifest`), without the steps the provider leaves out in `providers`. It refuses a file that is not a plain file, such as a link, a path the helper refuses (each part must match `[A-Za-z0-9_][A-Za-z0-9._-]*`, so none starts with `-` or `.`), and a NUL in a list of steps or in `markers`, which bash would drop unseen. It signs nothing. The signature covers the whole manifest, and the manifest has the SHA-256 of every file.
 
 `bin/build-release.sh --verify VERSION MIN_HELPER PROVIDER...`, with the same values, builds the release again from its tag (or `RECIPES_COMMIT`) and changes nothing. `dist/VERSION/` must hold exactly the files built, with the same bytes, and a `.minisig` per manifest that verifies the manifest built against `minisign.pub`, the recipes public key (its key id is in its first line). Only prehashed signatures (algorithm `ED`, minisign's default) count: a legacy one (`minisign -l`, `Ed`) is refused, as the helper refuses it. A manifest signed with another key, a stale signature or a changed file fails here, before upload. `RECIPES_DIR` sets another folder to verify than `dist/VERSION/`, with `--verify` only. The key in `minisign.pub` must be the same as `RECIPES_PUBKEY` in eeploi-helper.
 
@@ -227,10 +230,10 @@ agent qemu-guest-agent
 
 ## Pinned copy
 
-eeploi pins the commit and the SHA-256 of the files in `first-boot/`, `stack/` and `ubuntu-*/`, taken as:
+eeploi pins the commit and the SHA-256 of the files in `first-boot/`, `stack/` and the OS folders, taken as:
 
 ```bash
-find first-boot stack ubuntu-* -type f | LC_ALL=C sort | xargs sha256sum | sha256sum
+find first-boot stack $(bash -c '. bin/os-folders.sh && os_folders') -type f | LC_ALL=C sort | xargs sha256sum | sha256sum
 ```
 
 Each server eeploi builds records that commit and SHA-256.

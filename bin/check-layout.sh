@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks the repo layout: every file in ubuntu-*/steps and ubuntu-*/bootstrap (the user data) has a
-# path the helper takes, exists and is no link, and every step in them sets STEP=, has its .check.sh
-# next to it, has one marker in markers and is in the README table. The user data calls the helper
+# Checks the repo layout: there is an OS folder (bin/os-folders.sh), and CI has one entry for each.
+# Every file in each OS folder's steps and bootstrap (the user data) has a path the helper takes,
+# exists and is no link, and every step in them sets STEP=, has its .check.sh next to it, has one
+# marker in markers and is in the README table. The user data calls the helper
 # (first-boot/run.sh). Every step of the release holds only the values the helper fills, and so does
 # first-boot/start.sh, which starts each of them at a first boot (bin/render.sh --release-step). A
 # provider leaves out only steps of the release. Each list of steps
@@ -12,6 +13,15 @@
 set -uo pipefail
 export LC_ALL=C # the path rule below matches ASCII only, as the helper's
 cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=bin/os-folders.sh
+. bin/os-folders.sh
+
+# The OS folders, and their lists of steps and user data, in that order.
+oses=() steps_lists=() boot_lists=()
+while IFS= read -r os; do
+  oses+=("$os") steps_lists+=("$os/steps") boot_lists+=("$os/bootstrap")
+done < <(os_folders)
+[ "${#oses[@]}" -gt 0 ] || { echo "no OS folder: a top-level folder ID-VERSION_ID with a list of steps (bin/os-folders.sh)"; exit 1; }
 
 # Steps without a check, by name. They only run at the first boot eeploi creates. Two talk to the
 # network (the helper download, the report to eeploi), so a read-only check has nothing to read;
@@ -32,7 +42,7 @@ entry_ok() {
 }
 
 # shellcheck disable=SC2094 # bad() only prints
-for list in ubuntu-*/steps ubuntu-*/bootstrap; do
+for list in "${steps_lists[@]}" "${boot_lists[@]}"; do
   [ -f "$list" ] || { bad "$list" "does not exist"; continue; }
   while IFS= read -r file || [ -n "$file" ]; do
     case "$file" in '' | '#'*) continue ;; esac
@@ -62,7 +72,7 @@ done
 # The user data next to each list of steps calls the helper. Every file of the release (the steps,
 # start.sh, the values and first-boot/start.sh) holds no {name} but the helper's five, the values
 # bin/render.sh fills with helper_values. ${name} and $x{name} are bash.
-for steps in ubuntu-*/steps; do
+for steps in "${steps_lists[@]}"; do
   grep -qxF first-boot/run.sh "${steps%/steps}/bootstrap" || bad "${steps%/steps}/bootstrap" "does not call the helper (first-boot/run.sh)"
   grep -qxF first-boot/start.sh "$steps" || bad "$steps" "has no first-boot/start.sh"
   # shellcheck disable=SC2094 # bad() only prints
@@ -77,7 +87,7 @@ done
 # D-33: the user data holds no value as shell code. Its files hold only {values}, the first boot's
 # values as one base64 string in single quotes (first-boot/values.sh), and {helper_download}, whole
 # lines eeploi renders; a file in both lists holds the helper's values only, as checked above.
-for list in ubuntu-*/bootstrap; do
+for list in "${boot_lists[@]}"; do
   # shellcheck disable=SC2094 # bad() only prints
   while IFS= read -r file; do
     [ -f "$file" ] || continue
@@ -100,7 +110,7 @@ NO_GROUP='first-boot/11-report.sh'
 step_groups=$(sed -n "/^IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true\$/,/^GROUPS\$/p" first-boot/start.sh | sed '1d;$d')
 [ -n "$step_groups" ] || bad first-boot/start.sh "has no STEP_GROUPS"
 step_names=$'\n'
-for steps in ubuntu-*/steps; do
+for steps in "${steps_lists[@]}"; do
   runs='' last='' sends=0
   # shellcheck disable=SC2094 # bad() only prints
   while IFS= read -r file; do
@@ -135,7 +145,7 @@ while read -r provider word rest || [ -n "$provider" ]; do
   [ -z "$word" ] || [ "$word" = without ] || { bad providers "$provider: a name, then without and steps, or nothing"; continue; }
   [ -z "$word" ] || [ -n "$rest" ] || bad providers "$provider: without, and no step"
   for file in $rest; do
-    if ! [[ $file =~ /[0-9][0-9]-[^/]*\.sh$ ]] || ! grep -qxF "$file" ubuntu-*/steps; then bad providers "$provider: $file is no step of the release"; fi
+    if ! [[ $file =~ /[0-9][0-9]-[^/]*\.sh$ ]] || ! grep -qxF "$file" "${steps_lists[@]}"; then bad providers "$provider: $file is no step of the release"; fi
   done
 done < providers
 
@@ -144,7 +154,7 @@ done < providers
 # holds no {name} value (nothing fills it) and is in the probe table in PROBES.md. Every probe in the
 # repo is in a list.
 listed=' '
-for steps in ubuntu-*/steps; do
+for steps in "${steps_lists[@]}"; do
   list=${steps%/steps}/probes
   [ -f "$list" ] || { bad "$list" "does not exist"; continue; }
   names=' '
@@ -164,7 +174,7 @@ for steps in ubuntu-*/steps; do
 done
 while IFS= read -r file; do
   case "$listed" in *" $file "*) ;; *) bad "$file" "is in no list of probes" ;; esac
-done < <(find first-boot stack ubuntu-* -name '*.probe.sh' | LC_ALL=C sort)
+done < <(find first-boot stack "${oses[@]}" -name '*.probe.sh' | LC_ALL=C sort)
 
 # Each line in markers: a known marker, a step that a list of steps runs, and known flags.
 # shellcheck disable=SC2094 # bad() only prints
@@ -176,7 +186,7 @@ while read -r marker file flags rest || [ -n "$marker" ]; do
   for flag in ${flag_list[@]+"${flag_list[@]}"}; do
     case "$flag" in security | needs-restart | needs-reboot) ;; *) bad markers "$file: $flag is no flag (security, needs-restart, needs-reboot)" ;; esac
   done
-  grep -qxF "$file" ubuntu-*/steps ubuntu-*/bootstrap || bad markers "$file is in no list of steps"
+  grep -qxF "$file" "${steps_lists[@]}" "${boot_lists[@]}" || bad markers "$file is in no list of steps"
   # A step without a check, or one for a server eeploi creates, never runs on a live server.
   case " $NO_CHECK " in *" $file "*) no_check=1 ;; *) no_check=0 ;; esac
   if [ "$marker" != first-boot ] && { [[ "$file" == first-boot/* ]] || [ "$no_check" -eq 1 ]; }; then
@@ -216,7 +226,9 @@ done < <(grep -rnE --include='*.sh' --include=release --include='*.yml' --includ
 
 # Step 1 and its check pin the same Composer (one SHA-256 of 64 hex digits) and the same npm (one
 # NPM_VERSION of N.N.N), each the same in both.
-for step in ubuntu-*/01-packages.sh; do
+for os in "${oses[@]}"; do
+  step=$os/01-packages.sh
+  [ -f "$step" ] || continue
   check=${step%.sh}.check.sh
   pin=$(sed -n 's/^COMPOSER_SHA256=//p' "$step")
   if ! [[ $pin =~ ^[0-9a-f]{64}$ ]]; then
@@ -231,6 +243,12 @@ for step in ubuntu-*/01-packages.sh; do
     bad "$check" "does not check the npm version step 1 pins ($pin)"
   fi
 done
+
+# CI tests each OS folder in its own entry of the matrix in .github/workflows/ci.yml: one line
+# "- os: NAME" for each OS folder, and none for another, so a second OS folder is never left untested.
+ci_os=$(sed -n 's/^ *- os: //p' .github/workflows/ci.yml | LC_ALL=C sort)
+[ "$ci_os" = "$(printf '%s\n' "${oses[@]}")" ] ||
+  bad .github/workflows/ci.yml "its OS entries (${ci_os//$'\n'/ }) are not the OS folders (${oses[*]}): one - os: line for each"
 
 [ "$fail" -eq 0 ] && echo "layout ok"
 exit "$fail"
