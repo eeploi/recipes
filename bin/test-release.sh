@@ -9,7 +9,7 @@
 # then an error), swap (a file changed while it was a draft, seen once published). GH_IMMUTABLE=false:
 # the published release is not immutable. GH_RUNS and GH_RUN: the JSON GitHub gives for CI's runs on
 # the commit and for the run, through the script's own --jq (default: one run, on the head, each job
-# passed). GH_HELPER: the helper release GitHub has; GH_FAIL=helperkey: its files signed with another key.
+# in GH_JOBS passed). GH_HELPER: the helper release GitHub has; GH_FAIL=helperkey: its files signed with another key.
 # bin/release takes no values: the copy's CHANGELOG.md says 9.9.9, its providers file example, and
 # its ci.yml's HELPER_TAG v1.2.3. Each refused value is a commit of its own, not pushed: the values
 # are read before main is compared with GitHub's.
@@ -48,8 +48,7 @@ case "$1 $2" in
     while [ $# -gt 0 ]; do [ "$1" != --jq ] || jq=$2; shift; done
     sha=$(git rev-parse HEAD)
     if [ "$sub" = list ]; then json=${GH_RUNS-'[{"databaseId":42}]'}; else
-      jobs='{"name":"check","status":"completed","conclusion":"success"},{"name":"server (8.5)","status":"completed","conclusion":"success"},{"name":"server (8.4)","status":"completed","conclusion":"success"}'
-      json=${GH_RUN-"{\"headSha\":\"$sha\",\"event\":\"push\",\"headBranch\":\"main\",\"status\":\"completed\",\"conclusion\":\"success\",\"jobs\":[$jobs]}"}
+      json=${GH_RUN-"{\"headSha\":\"$sha\",\"event\":\"push\",\"headBranch\":\"main\",\"status\":\"completed\",\"conclusion\":\"success\",\"jobs\":[$GH_JOBS]}"}
     fi
     jq -r "$jq" <<< "$json" ;;
   "release view")
@@ -110,6 +109,19 @@ EOF
 chmod 755 "$t/stubs/gh"
 
 minisign -G -W -p "$t/key.pub" -s "$t/key.key" >/dev/null
+# The copy's OS folders (bin/os-folders.sh), os the first: a manifest of each, and CI's server jobs
+# of each, which bin/release asks for. job <name> [<status>] [<conclusion, JSON>]: one job of a CI
+# run, as GitHub gives it. all: every job bin/release asks for, passed; passed: how it lists them.
+# shellcheck source=bin/os-folders.sh
+. "$root/bin/os-folders.sh"
+os_folders_load "$root"
+os=${oses[0]}
+job() { printf '{"name":"%s","status":"%s","conclusion":%s}' "$1" "${2:-completed}" "${3:-\"success\"}"; }
+all=$(job check) passed="\`check\`"
+for o in "${oses[@]}"; do
+  all+=",$(job "server ($o, 8.5)"),$(job "server ($o, 8.4)")"
+  passed+=", \`server ($o, 8.5)\`, \`server ($o, 8.4)\`"
+done
 # The helper release GitHub gives: eeploi-helper 1.2.3, signed with a helper test key, the copy's
 # HELPER_PUBKEY; and the same file signed with another key (GH_FAIL=helperkey).
 mkdir -p "$t/helpers/signed" "$t/helpers/other"
@@ -121,7 +133,7 @@ for k in helper other; do
 done
 # git without the user's own config (signing, hooks), and never on the real repo (GIT_DIR from a hook, say).
 env_=(-u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u RECIPES_COMMIT -u RECIPES_DIR -u RECIPES_PUB
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GH_STATE="$t/gh" GH_ORIGIN="$t/origin.git" GH_TAG=v9.9.9 GH_HELPERS="$t/helpers"
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GH_JOBS="$all" GH_STATE="$t/gh" GH_ORIGIN="$t/origin.git" GH_TAG=v9.9.9 GH_HELPERS="$t/helpers"
   PATH="$t/stubs:$PATH" RECIPES_KEY="$t/key.key")
 tgit() { env "${env_[@]}" git -c user.name=Test -c user.email=test@example.com "$@"; }
 
@@ -240,7 +252,7 @@ expect 0 "the checks, in order" "  ✓ main is clean and matches GitHub
   ✓ 9.9.9 is higher than every released version
   ✓ CHANGELOG: ## 9.9.9, Unreleased empty
   ✓ helper v1.2.3 is released, and its key matches HELPER_PUBKEY ($hid)
-  ✓ CI \`check\`, \`server (8.5)\`, \`server (8.4)\` passed on $short
+  ✓ CI $passed passed on $short
   ✓ key $t/key.key, the same as minisign.pub
   ✓ immutable releases on, dist/9.9.9 is free
   ✓ First release: no earlier version
@@ -283,11 +295,8 @@ for v in 9.10.0 9.09.9 9.9.8; do
 done
 
 echo "== bin/release, CI on the commit"
-# run_json <jobs> [<commit>] [<conclusion>] [<event>]: what GitHub gives for the run; job <name> [<status>]
-# [<conclusion, JSON>].
+# run_json <jobs> [<commit>] [<conclusion>] [<event>]: what GitHub gives for the run.
 run_json() { printf '{"headSha":"%s","event":"%s","headBranch":"main","status":"completed","conclusion":"%s","jobs":[%s]}' "${2:-$head}" "${4:-push}" "${3:-success}" "$1"; }
-job() { printf '{"name":"%s","status":"%s","conclusion":%s}' "$1" "${2:-completed}" "${3:-\"success\"}"; }
-all="$(job check),$(job 'server (8.5)'),$(job 'server (8.4)')"
 GH_RUNS='[]' checks 1 "no CI run on the commit stops the checks" "✗ CI has no run on main at $short yet"
 GH_RUNS='[{"databaseId":"42; x"}]' checks 1 "a run id that is no number stops the checks" "✗ could not read CI's run on $short (42; x)"
 GH_RUN=$(run_json "$all" 0000000) checks 1 "a run on another commit stops the checks" "✗ CI's run 42 is not on $short (0000000)"
@@ -295,18 +304,25 @@ GH_RUN=$(run_json "$all" "$head" success pull_request) checks 1 "a run for a pul
   "✗ CI's run 42 is not for the push to main (pull_request main)"
 GH_RUN=$(run_json "$all" "$head" failure) checks 1 "a run that failed, its named jobs passed, stops the checks" \
   "✗ CI's run 42 on $short has not passed (completed/failure)"
-GH_RUN=$(run_json "$(job check),$(job 'server (8.5)')") checks 1 "a job missing stops the checks" \
-  "✗ CI's run 42 on $short has no job named server (8.4)"
-GH_RUN=$(run_json "$(job check),$(job 'server (8.5)'),$(job 'server (php 8.4)')") checks 1 "a job renamed stops the checks" \
-  "✗ CI's run 42 on $short has no job named server (8.4)"
+GH_RUN=$(run_json "$(job check),$(job "server ($os, 8.5)")") checks 1 "a job missing stops the checks" \
+  "✗ CI's run 42 on $short has no job named server ($os, 8.4)"
+GH_RUN=$(run_json "$(job check),$(job "server ($os, 8.5)"),$(job 'server (8.4)')") checks 1 "a job renamed stops the checks" \
+  "✗ CI's run 42 on $short has no job named server ($os, 8.4)"
 GH_RUN=$(run_json "") checks 1 "a run without jobs stops the checks" "✗ CI's run 42 on $short has no job named check"
-GH_RUN=$(run_json "$(job check),$(job 'server (8.5)' completed '"failure"'),$(job 'server (8.4)')") checks 1 "a failed job stops the checks" \
-  "✗ CI's server (8.5) job on $short has not passed (completed/failure)"
-GH_RUN=$(run_json "$(job check in_progress null),$(job 'server (8.5)'),$(job 'server (8.4)')") checks 1 "a job still running stops the checks" \
+GH_RUN=$(run_json "$(job check),$(job "server ($os, 8.5)" completed '"failure"'),$(job "server ($os, 8.4)")") checks 1 "a failed job stops the checks" \
+  "✗ CI's server ($os, 8.5) job on $short has not passed (completed/failure)"
+GH_RUN=$(run_json "$(job check in_progress null),$(job "server ($os, 8.5)"),$(job "server ($os, 8.4)")") checks 1 "a job still running stops the checks" \
   "✗ CI's check job on $short has not passed (in_progress/null)"
 GH_RUN=$(run_json "$all,$(job check)") checks 1 "a job there twice stops the checks" \
   "✗ CI's check job on $short has not passed (completed/success,completed/success)"
 GH_RUN=$(run_json "$(job 'check\u001b[2J' completed '"failure"'),$all") checks 0 "a job with an escape in its name is another job" "CI \`check\`"
+# Pushed, as main must match GitHub's before this check.
+tgit -C "$repo" rm -rq "${oses[@]}"
+tgit -C "$repo" commit -qm "No OS folder"
+tgit -C "$repo" push -q origin main
+checks 1 "main without an OS folder stops the checks" "✗ main has no OS folder (bin/os-folders.sh)"
+tgit -C "$repo" reset -q --hard "$head"
+tgit -C "$repo" push -q -f origin main
 
 echo "== bin/release, the helper"
 GH_FAIL=helperkey checks 1 "a helper release signed with another key stops the checks" \
@@ -417,8 +433,16 @@ left create "the draft's files don't upload" "could not create the draft"
 check "a run that stops before publishing removes what it built" test ! -e "$repo/dist/9.9.9"
 checks 1 "the draft left by a failed run stops the next one" "✗ eeploi/recipes has a draft release v9.9.9, left by a run that stopped"
 reset
-m=recipes-9.9.9-example-ubuntu-26.04.manifest
-left extra "a file more in the draft" "the draft is not a draft on $short titled eeploi-recipes 9.9.9 with only the files built and signed (true $head notes.txt,$m,$m.minisig,recipes-9.9.9.tar.gz eeploi-recipes 9.9.9)"
+# The release's files, in the order their names sort: a manifest and its .minisig per OS folder, then
+# the package; ms: the manifests. assets: the names as bin/release lists them.
+ms=() rel_files=()
+for o in "${oses[@]}"; do
+  ms+=("recipes-9.9.9-example-$o.manifest")
+  rel_files+=("recipes-9.9.9-example-$o.manifest" "recipes-9.9.9-example-$o.manifest.minisig")
+done
+rel_files+=(recipes-9.9.9.tar.gz)
+assets=$(printf '%s\n' "${rel_files[@]}" | sort | paste -sd , -)
+left extra "a file more in the draft" "the draft is not a draft on $short titled eeploi-recipes 9.9.9 with only the files built and signed (true $head notes.txt,$assets eeploi-recipes 9.9.9)"
 reset
 left corrupt "the draft's package is not the one built" "the draft's files are not the ones built and signed"
 reset
@@ -440,7 +464,7 @@ GH_FAIL=late run y 1 "an error after GitHub published it" \
 reset
 published="v9.9.9 is published, the version is released: check it with gh release view v9.9.9 -R eeploi/recipes"
 GH_IMMUTABLE=false run y 1 "a release that is not immutable" \
-  "✗ v9.9.9 is not an immutable release titled eeploi-recipes 9.9.9 with only the files built and signed (false false $m,$m.minisig,recipes-9.9.9.tar.gz eeploi-recipes 9.9.9): check it and the repository's settings: $published"
+  "✗ v9.9.9 is not an immutable release titled eeploi-recipes 9.9.9 with only the files built and signed (false false $assets eeploi-recipes 9.9.9): check it and the repository's settings: $published"
 reset
 GH_FAIL=swap run y 1 "a file changed before publishing, seen in the published release" \
   "✗ the published files are not the ones built and signed: $published"
@@ -448,21 +472,26 @@ reset
 
 name="a new version"
 run y 0 "$name" "  ✓ built from $short, the same bytes as from a tag on it
-      $m
-      recipes-9.9.9.tar.gz
-  ✓ signed and verified: $m
+$(printf '      %s\n' "${ms[@]}" recipes-9.9.9.tar.gz)
+$(printf '  ✓ signed and verified: %s\n' "${ms[@]}")
   ✓ draft created, files match
   ✓ published: v9.9.9, immutable
 
 ==========================================
 RELEASED  eeploi-recipes 9.9.9
 "
-# The files exist once the run made them: the result block after it.
+# The files exist once the run made them: the result block after it, a file a line, its SHA-256
+# after the longest name.
 a=$t/gh/assets
+rows=() label=SHA-256 width=0
+for f in "${rel_files[@]}"; do
+  rows+=("$label" "$f" "$(sha "$a/$f")")
+  label=
+  [ "${#f}" -le "$width" ] || width=${#f}
+done
 expect 0 "$name: the result, the tag, the key and the SHA-256 of each file, aligned" "RELEASED  eeploi-recipes 9.9.9
 $(printf '%-18s %s\n' Tag "v9.9.9  on $short" Key "$kid")
-$(printf '%-18s %-51s  %s\n' SHA-256 "$m" "$(sha "$a/$m")" '' "$m.minisig" "$(sha "$a/$m.minisig")" \
-  '' recipes-9.9.9.tar.gz "$(sha "$a/recipes-9.9.9.tar.gz")")
+$(printf "%-18s %-${width}s  %s\n" "${rows[@]}")
 =========================================="
 check "$name: the draft on the checked commit" grep -qE "^release create v9.9.9 .* -R eeploi/recipes --draft --target $head --title eeploi-recipes 9.9.9 --notes " "$t/gh/log"
 check "$name: published after its files were checked" \

@@ -9,9 +9,13 @@
 # them in the output and the lines expected. Then a probe with a line more that prints a secret,
 # writes to /etc, or writes to stderr must fail it. Last, with Redis as it was and the other secrets
 # still planted, the helper's server-report must pass (bin/test-server-report.sh). The server is as it was after, also on a failure.
-# For CI only, as root, in the server container.
+# For CI only, as root, in the server container. Step 1 is the OS folder's: RECIPES_OS, or the only
+# one there is (bin/os-folders.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=bin/os-folders.sh
+. bin/os-folders.sh
+os=$(os_folder) || exit 2
 
 php=$(sed -n 's/^PHP=//p' /etc/eeploi/recipes.conf)
 www=/etc/php/$php/fpm/pool.d/www.conf
@@ -75,7 +79,7 @@ systemctl restart redis-server
 fail2ban-client set sshd banip 203.0.113.7 > /dev/null
 
 composer=$(COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-plugins --no-interaction 2> /dev/null | awk '{ print $3; exit }')
-npm=$(sed -n 's/^NPM_VERSION=//p' ubuntu-26.04/01-packages.sh)
+npm=$(sed -n 's/^NPM_VERSION=//p' "$os/01-packages.sh")
 [[ $npm =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no one NPM_VERSION in step 1: $npm" >&2; exit 1; }
 # eeploi's addresses (bin/render.sh), in the ignore list of every jail, never show either.
 secrets=(--secret PLANTED --secret 203.0.113.7 --secret 203.0.113.10 --secret 2001:db8::10)

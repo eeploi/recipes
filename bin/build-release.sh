@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds a release from its tag, not from the working copy: the package (the files a server runs,
-# as a tar.gz) and a manifest per provider and Ubuntu release, in dist/VERSION/. Signs nothing.
+# as a tar.gz) and a manifest per provider and OS folder (bin/os-folders.sh), in dist/VERSION/.
+# Signs nothing.
 # RECIPES_COMMIT builds it from that commit instead, before the tag exists: bin/release does, and
 # publishing the release makes the tag (D-21). A tag of this version on another commit is refused.
 # bin/release runs it, signs and publishes; run on its own, it is for CI and for a look.
@@ -12,6 +13,9 @@
 set -euo pipefail
 export LC_ALL=C # the name rules below match ASCII only, as the helper's
 cd "$(dirname "$0")/.."
+# The rule for an OS folder, this script's own, so it builds an older tag too.
+# shellcheck source=bin/os-folders.sh
+. bin/os-folders.sh
 pub=${RECIPES_PUB:-minisign.pub}
 verify=
 [ "${1:-}" != --verify ] || { verify=1; shift; }
@@ -61,21 +65,21 @@ trap 'rm -rf "$tmp"' EXIT
 build=$tmp/out
 mkdir "$build" "$tmp/tree"
 git archive "$ref" | tar -x -C "$tmp/tree"
+os_folders_load "$tmp/tree" || { echo "no OS folder in $src (bin/os-folders.sh)" >&2; exit 1; }
 # The manifest takes its file names and values from these. bash drops a NUL when it reads a line,
 # here and in the helper, so a NUL in them would change a name or value unseen. Then every path
 # the manifest will hold, before bin/check-layout.sh reads them.
-for file in "$tmp"/tree/ubuntu-*/steps "$tmp"/tree/ubuntu-*/bootstrap "$tmp"/tree/ubuntu-*/probes "$tmp/tree/markers" "$tmp/tree/providers"; do
-  [ -f "$file" ] || { echo "${file#"$tmp/tree/"} is not in $src" >&2; exit 1; }
+for file in "${oses[@]/%//steps}" "${oses[@]/%//bootstrap}" "${oses[@]/%//probes}" markers providers; do
+  [ -f "$tmp/tree/$file" ] || { echo "$file is not in $src" >&2; exit 1; }
   # shellcheck disable=SC2094 # both only read it
-  tr -d '\000' < "$file" | cmp -s - "$file" || { echo "${file#"$tmp/tree/"} in $src holds a NUL" >&2; exit 1; }
+  tr -d '\000' < "$tmp/tree/$file" | cmp -s - "$tmp/tree/$file" || { echo "$file in $src holds a NUL" >&2; exit 1; }
 done
 # The entries of a list of steps or probes: every line but comments and empty ones.
 entries() { grep -vE '^(#|$)' "$1" || true; }
 path_ok() { [[ "$1" =~ $path_name ]] || { echo "$1 is no path the helper takes: each part $part" >&2; exit 1; }; }
-for list in "$tmp"/tree/ubuntu-*/steps; do
-  [ -f "${list%/steps}/probes" ] || { echo "${list#"$tmp/tree/"}: no probes next to it in $src" >&2; exit 1; }
+for os in "${oses[@]}"; do
   # Read whole first: path_ok exits, and a list still being read would outlive the work folder.
-  listed_paths=$(entries "$list"; entries "${list%/steps}/bootstrap"; entries "${list%/steps}/probes")
+  listed_paths=$(entries "$tmp/tree/$os/steps"; entries "$tmp/tree/$os/bootstrap"; entries "$tmp/tree/$os/probes")
   while IFS= read -r file; do path_ok "$file"; done <<< "$listed_paths"
 done
 "$tmp/tree/bin/check-layout.sh" >/dev/null || { echo "$src fails bin/check-layout.sh" >&2; exit 1; }
@@ -108,8 +112,8 @@ sha() { sha256sum "$tmp/tree/$1" | cut -d' ' -f1; }
 . "$tmp/tree/bin/release-values.sh"
 
 paths=()
-for list in "$tmp"/tree/ubuntu-*/steps; do
-  os=$(basename "$(dirname "$list")")
+for os in "${oses[@]}"; do
+  list=$tmp/tree/$os/steps
   # The steps in run order, then every other file a run reads: start.sh, the values,
   # first-boot/start.sh, the checks of those steps and of the user data's (bootstrap), the probes
   # and the fingerprint. Once, for every provider.
