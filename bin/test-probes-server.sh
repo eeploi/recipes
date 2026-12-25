@@ -10,7 +10,7 @@
 # writes to /etc, or writes to stderr must fail it. Last, with Redis as it was and the other secrets
 # still planted, the helper's server-report must pass (bin/test-server-report.sh). The server is as it was after, also on a failure.
 # For CI only, as root, in the server container. Step 1 is the OS folder's: RECIPES_OS, or the only
-# one (bin/os-folders.sh).
+# one there is (bin/os-folders.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=bin/os-folders.sh

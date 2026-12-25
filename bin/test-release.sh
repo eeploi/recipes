@@ -112,12 +112,13 @@ minisign -G -W -p "$t/key.pub" -s "$t/key.key" >/dev/null
 # The copy's OS folders (bin/os-folders.sh), os the first: a manifest of each, and CI's server jobs
 # of each, which bin/release asks for. job <name> [<status>] [<conclusion, JSON>]: one job of a CI
 # run, as GitHub gives it. all: every job bin/release asks for, passed; passed: how it lists them.
-os_list=()
-while IFS= read -r os; do os_list+=("$os"); done < <(cd "$root" && bash -c '. bin/os-folders.sh && os_folders')
-os=${os_list[0]}
+# shellcheck source=bin/os-folders.sh
+. "$root/bin/os-folders.sh"
+os_folders_load "$root"
+os=${oses[0]}
 job() { printf '{"name":"%s","status":"%s","conclusion":%s}' "$1" "${2:-completed}" "${3:-\"success\"}"; }
 all=$(job check) passed="\`check\`"
-for o in "${os_list[@]}"; do
+for o in "${oses[@]}"; do
   all+=",$(job "server ($o, 8.5)"),$(job "server ($o, 8.4)")"
   passed+=", \`server ($o, 8.5)\`, \`server ($o, 8.4)\`"
 done
@@ -316,7 +317,7 @@ GH_RUN=$(run_json "$all,$(job check)") checks 1 "a job there twice stops the che
   "✗ CI's check job on $short has not passed (completed/success,completed/success)"
 GH_RUN=$(run_json "$(job 'check\u001b[2J' completed '"failure"'),$all") checks 0 "a job with an escape in its name is another job" "CI \`check\`"
 # Pushed, as main must match GitHub's before this check.
-tgit -C "$repo" rm -rq "${os_list[@]}"
+tgit -C "$repo" rm -rq "${oses[@]}"
 tgit -C "$repo" commit -qm "No OS folder"
 tgit -C "$repo" push -q origin main
 checks 1 "main without an OS folder stops the checks" "✗ main has no OS folder (bin/os-folders.sh)"
@@ -435,7 +436,7 @@ reset
 # The release's files, in the order their names sort: a manifest and its .minisig per OS folder, then
 # the package; ms: the manifests. assets: the names as bin/release lists them.
 ms=() rel_files=()
-for o in "${os_list[@]}"; do
+for o in "${oses[@]}"; do
   ms+=("recipes-9.9.9-example-$o.manifest")
   rel_files+=("recipes-9.9.9-example-$o.manifest" "recipes-9.9.9-example-$o.manifest.minisig")
 done

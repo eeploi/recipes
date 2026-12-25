@@ -16,12 +16,9 @@ cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=bin/os-folders.sh
 . bin/os-folders.sh
 
-# The OS folders, and their lists of steps and user data, in that order.
-oses=() steps_lists=() boot_lists=()
-while IFS= read -r os; do
-  oses+=("$os") steps_lists+=("$os/steps") boot_lists+=("$os/bootstrap")
-done < <(os_folders)
-[ "${#oses[@]}" -gt 0 ] || { echo "no OS folder: a top-level folder ID-VERSION_ID with a list of steps (bin/os-folders.sh)"; exit 1; }
+# The OS folders, and their lists of steps and user data.
+os_folders_load . || { echo "no OS folder (bin/os-folders.sh)"; exit 1; }
+steps_lists=("${oses[@]/%//steps}") boot_lists=("${oses[@]/%//bootstrap}")
 
 # Steps without a check, by name. They only run at the first boot eeploi creates. Two talk to the
 # network (the helper download, the report to eeploi), so a read-only check has nothing to read;
@@ -250,7 +247,7 @@ done
 
 # CI tests each OS folder in its own entry of the matrix in .github/workflows/ci.yml: one line
 # "- os: NAME" for each OS folder, and none for another, so a second OS folder is never left untested.
-ci_os=$(sed -n 's/^ *- os: //p' .github/workflows/ci.yml | LC_ALL=C sort)
+ci_os=$(sed -n 's/^ *- os: //p' .github/workflows/ci.yml | sort)
 [ "$ci_os" = "$(printf '%s\n' "${oses[@]}")" ] ||
   bad .github/workflows/ci.yml "its OS entries (${ci_os//$'\n'/ }) are not the OS folders (${oses[*]}): one - os: line for each"
 

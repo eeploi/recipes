@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Runs each probe in the OS folder's probes (RECIPES_OS, or the only one: bin/os-folders.sh) twice,
-# as root, as the helper runs it, and fails one that exits non-zero, writes to stderr, prints a line
-# that is not "<key> <value>" (key a-z, 0-9, _ and -; value printable, no space at its end), prints
-# a secret, or changes /etc, fail2ban or nginx.
+# Runs each probe in OS/probes twice, as root, as the helper runs it, and fails one that
+# exits non-zero, writes to stderr, prints a line that is not "<key> <value>" (key a-z, 0-9, _ and
+# -; value printable, no space at its end), prints a secret, or changes /etc, fail2ban or nginx.
+# OS is the OS folder: RECIPES_OS, or the only one there is (bin/os-folders.sh).
 # Its --safe gives names only, one per line, nothing on stderr. For CI only.
 # Usage: bin/test-probes.sh [--secret TEXT]... [--expect NAME:REGEX]... [--empty-except NAME,...]
 #   --secret TEXT            TEXT is in no probe's output, stdout or stderr

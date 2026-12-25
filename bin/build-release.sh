@@ -65,18 +65,14 @@ trap 'rm -rf "$tmp"' EXIT
 build=$tmp/out
 mkdir "$build" "$tmp/tree"
 git archive "$ref" | tar -x -C "$tmp/tree"
-oses=()
-while IFS= read -r os; do oses+=("$os"); done < <(os_folders "$tmp/tree")
-[ "${#oses[@]}" -gt 0 ] || { echo "no OS folder in $src: a top-level folder ID-VERSION_ID with a list of steps" >&2; exit 1; }
+os_folders_load "$tmp/tree" || { echo "no OS folder in $src (bin/os-folders.sh)" >&2; exit 1; }
 # The manifest takes its file names and values from these. bash drops a NUL when it reads a line,
 # here and in the helper, so a NUL in them would change a name or value unseen. Then every path
 # the manifest will hold, before bin/check-layout.sh reads them.
-lists=()
-for os in "${oses[@]}"; do lists+=("$tmp/tree/$os/steps" "$tmp/tree/$os/bootstrap" "$tmp/tree/$os/probes"); done
-for file in "${lists[@]}" "$tmp/tree/markers" "$tmp/tree/providers"; do
-  [ -f "$file" ] || { echo "${file#"$tmp/tree/"} is not in $src" >&2; exit 1; }
+for file in "${oses[@]/%//steps}" "${oses[@]/%//bootstrap}" "${oses[@]/%//probes}" markers providers; do
+  [ -f "$tmp/tree/$file" ] || { echo "$file is not in $src" >&2; exit 1; }
   # shellcheck disable=SC2094 # both only read it
-  tr -d '\000' < "$file" | cmp -s - "$file" || { echo "${file#"$tmp/tree/"} in $src holds a NUL" >&2; exit 1; }
+  tr -d '\000' < "$tmp/tree/$file" | cmp -s - "$tmp/tree/$file" || { echo "$file in $src holds a NUL" >&2; exit 1; }
 done
 # The entries of a list of steps or probes: every line but comments and empty ones.
 entries() { grep -vE '^(#|$)' "$1" || true; }

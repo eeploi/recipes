@@ -144,7 +144,7 @@ git fetch -q origin main || fail "could not fetch main from GitHub"
 branch=$(git branch --show-current)
 head=$(git rev-parse HEAD)
 short=$(git rev-parse --short "$head")
-oses=$(os_folders_at "$head")
+os_names=$(os_folders_at "$head")
 # D-26: the version, the helper and the providers, from the commit released, never from arguments.
 from_head() { git show "$head:$1" > "$work/$2" 2>/dev/null || fail "no $1 at $short"; }
 from_head CHANGELOG.md changelog
@@ -216,13 +216,13 @@ minisign -V -H -q -P "$helper_pub" -m "$work/helper/eeploi-helper" >/dev/null 2>
 grep -qxF "VERSION='$min_helper'" "$work/helper/eeploi-helper" || fail "eeploi-helper v$min_helper is not VERSION='$min_helper'"
 ok "helper v$min_helper is released, and its key matches HELPER_PUBKEY ($helper_id)"
 
-[ -n "$oses" ] || fail "main has no OS folder (bin/os-folders.sh)"
+[ -n "$os_names" ] || fail "main has no OS folder (bin/os-folders.sh)"
 # CI's own run on this exact commit stands for the tests and shellcheck: the latest run of ci.yml for
 # the push to main, passed as a whole, and each job in CI_JOBS there once, finished and passed.
 CI_JOBS=(check)
 while IFS= read -r os; do
   for php in "${CI_SERVER_PHP[@]}"; do CI_JOBS+=("server ($os, $php)"); done
-done <<< "$oses"
+done <<< "$os_names"
 run=$(gh run list -R "$REPO" --commit "$head" --workflow ci.yml --event push --branch main --limit 1 \
   --json databaseId --jq '.[0].databaseId // ""') || fail "could not ask GitHub for CI on $short"
 [ -n "$run" ] || fail "CI has no run on main at $short yet"
@@ -269,7 +269,7 @@ if [ -n "$previous" ]; then
   count=$(git rev-list --count "$since..$head")
   # The OS folders then and now: one that came or went counts too.
   # shellcheck disable=SC2046,SC2086 # OS folder names have no space or glob (bin/os-folders.sh)
-  changed=$(git diff --name-only "$since" "$head" -- stack first-boot $(os_folders_at "$since") $oses markers providers) ||
+  changed=$(git diff --name-only "$since" "$head" -- stack first-boot $(os_folders_at "$since") $os_names markers providers) ||
     fail "could not compare v$previous with $short"
   changed=$(grep -c . <<< "$changed" || true)
   commits="$count commits"

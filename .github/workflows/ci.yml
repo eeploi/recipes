@@ -21,9 +21,9 @@ env:
   HELPER_PUBKEY: RWSoGWKrJHDJoknVaEcX3dz5ew9zWZPqae2Qn2d3M+SGxNBT99NZGiLA
 
 jobs:
-  # For each OS folder (bin/os-folders.sh), its entry below: the files and the release build: bash -n,
-  # the layout, shellcheck, the report to eeploi, the release and its signatures, then each always
-  # step twice and each check in a fresh container of the OS's image.
+  # For each OS folder, its entry below. The files and the release build: bash -n, the layout,
+  # shellcheck, the report to eeploi, the release and its signatures, then each always step twice
+  # and each check in a fresh container of the OS's image.
   check-os:
     name: check (${{ matrix.target.os }})
     runs-on: ubuntu-24.04
@@ -403,8 +403,7 @@ jobs:
           if out=$(bin/check-layout.sh); then echo "$out"; echo 'layout passed an OS folder without its entry in CI'; exit 1; fi
           echo "$out"
           grep -qxF ".github/workflows/ci.yml: its OS entries (${was//$'\n'/ }) are not the OS folders (${now//$'\n'/ }): one - os: line for each" <<< "$out"
-          awk -v os="$this" '{ print } $1 == "-" && $2 == "os:" && $3 == os {
-            entry = $0; sub(/os: .*/, "os: example-1.0", entry); getline; print; print entry; print }' \
+          awk -v os="$this" '$1 == "-" && $2 == "os:" && $3 == os { entry = $0; sub(/os: .*/, "os: example-1.0", entry); print entry } { print }' \
             .github/workflows/ci.yml > "$RUNNER_TEMP/ci.yml"
           mv "$RUNNER_TEMP/ci.yml" .github/workflows/ci.yml
           bin/check-layout.sh

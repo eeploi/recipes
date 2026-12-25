@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Runs each check in the OS folder's steps on its own, as root in a throwaway container, and fails
-# one that changes /etc, or stops, starts or restarts fail2ban or nginx, whether the check passes or
+# Runs each check in OS/steps on its own, as root in a throwaway container, and fails one
+# that changes /etc, or stops, starts or restarts fail2ban or nginx, whether the check passes or
 # not: a check is read-only. A check that fails stops at its failing line, so lines after it are not
-# tested here. The OS folder: RECIPES_OS, or the only one (bin/os-folders.sh). For CI only.
+# tested here. For CI only.
+# OS is the OS folder: RECIPES_OS, or the only one there is (bin/os-folders.sh).
 # Usage: bin/checks-read-only.sh [FILE...]   the checks of those steps instead of all
 set -euo pipefail
 cd "$(dirname "$0")/.."

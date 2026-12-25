@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Runs step 1's PHP source (its if block in the OS folder's 01-packages.sh; the OS folder: RECIPES_OS,
-# or the only one, bin/os-folders.sh), for PHP 8.4, with apt-get, date and sleep stubbed, on a fake
-# clock that sleep and each
+# Runs step 1's PHP source (its if block in OS/01-packages.sh), for PHP 8.4, with apt-get,
+# date and sleep stubbed, on a fake clock that sleep and each
 # apt-get run move on: sync errors that clear pass after three waits of 60 s; sync errors that last
 # stop after ten minutes (eleven tries), as does a slow apt-get (200 s a run, three tries), with the
 # message as the last line; another error stops at once, with apt's first error as the last line.
 # Each try updates the sury.org source only. As root in a throwaway container, as the step
 # writes /etc/apt. For CI.
+# OS is the OS folder: RECIPES_OS, or the only one there is (bin/os-folders.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=bin/os-folders.sh
