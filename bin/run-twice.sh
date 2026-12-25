@@ -53,8 +53,7 @@ while read -r file; do
     fail=1
   fi
 done < <(if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; else
-  awk 'NR == FNR { if ($0 !~ /^(#|$)/) listed[$0] = 1; next } $1 == "always" && ($2 in listed) { print $2 }' \
-    <(cat "$os/steps" "$os/bootstrap") markers
+  awk '$1 == "always" { print $2 }' markers | grep -xF -f "$os/steps" -f "$os/bootstrap"
 fi)
 
 exit "$fail"

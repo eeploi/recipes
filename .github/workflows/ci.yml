@@ -911,7 +911,7 @@ jobs:
       # Ubuntu 26.04's) skips this.
       - name: cloud-init after AppArmor, its check
         run: |
-          [ -f "$RECIPES_OS/00-cloud-init.sh" ] || { echo "$RECIPES_OS has no cloud-init step"; exit 0; }
+          grep -qxF "$RECIPES_OS/00-cloud-init.sh" "$RECIPES_OS/steps" || { echo "$RECIPES_OS has no cloud-init step"; exit 0; }
           docker exec twice bash -euc '
             dropin=/etc/systemd/system/cloud-init-local.service.d/10-after-apparmor.conf
             bin/render.sh --step "$RECIPES_OS/00-cloud-init.sh" > /tmp/step
@@ -1521,9 +1521,8 @@ jobs:
 
       # What may differ between the OSes, for a look: a report, never a gate. The package count;
       # the homes' modes and login.defs; how sshd starts; fail2ban's version, ban action and how its
-      # sshd jail reads logs, whether its filter sees a failed login in the journal, and whether a
-      # ban reaches the firewall; the sysctl and login notice files the OS ships; unattended-upgrades'
-      # own reading of its origins, in a dry run.
+      # sshd jail reads logs, and whether a ban reaches the firewall; the sysctl and login notice
+      # files the OS ships. (unattended-upgrades' origins: "the sources in unattended-upgrades".)
       - name: server, OS notes
         if: matrix.database == 'mariadb-server'
         continue-on-error: true
@@ -1536,14 +1535,6 @@ jobs:
             echo "- Homes: $(stat -c "%n %a" /home/* | paste -sd, -); login.defs: $(grep -E "^(HOME_MODE|UMASK|USERGROUPS_ENAB)[[:space:]]" /etc/login.defs | tr -s " \t" " " | paste -sd, -)"
             echo "- $(ssh -V 2>&1); ssh.socket $(systemctl is-enabled ssh.socket 2>&1), ssh.service $(systemctl is-enabled ssh.service 2>&1); socket generator: $(ls /usr/lib/systemd/system-generators | grep -i ssh || echo none); ssh.socket.d: $(ls /etc/systemd/system/ssh.socket.d 2> /dev/null || echo none)"
             echo "- fail2ban $(fail2ban-client version 2>&1); sshd actions: $(fail2ban-client get sshd actions 2>&1 | tail -n +2 | paste -sd" " -); journalmatch: $(fail2ban-client get sshd journalmatch 2>&1 | paste -sd" " -); logpath: $(fail2ban-client get sshd logpath 2>&1 | tail -n +2 | paste -sd" " -)"
-            for f in 00-aaa zz-last; do
-              echo "MaxStartups 100" > "/etc/ssh/sshd_config.d/$f.conf"
-              echo "- MaxStartups 100 in $f.conf, around 00-eeploi.conf: sshd -T says $(sshd -T | grep "^maxstartups ")"
-              rm "/etc/ssh/sshd_config.d/$f.conf"
-            done
-            ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i /root/ci-key -p 10022 nosuchuser@127.0.0.1 true 2> /dev/null
-            sleep 3
-            echo "- A failed login, as the sshd filter reads the journal of ssh.service: $(fail2ban-regex "systemd-journal[journalmatch=_SYSTEMD_UNIT=ssh.service]" sshd 2>&1 | grep -E "^(Lines|Failregex):" | paste -sd" " -)"
             fail2ban-client set sshd banip 198.51.100.99 > /dev/null; sleep 2
             where=""; nft list ruleset 2> /dev/null | grep -q "198[.]51[.]100[.]99" && where="nftables "
             iptables-save 2> /dev/null | grep -q "198[.]51[.]100[.]99" && where="${where}iptables"
@@ -1551,13 +1542,7 @@ jobs:
             echo "- A ban (fail2ban-client set sshd banip) is in: ${where:-no firewall rule}"
             echo "- /etc/sysctl.d: $(ls /etc/sysctl.d | paste -sd" " -); /usr/lib/sysctl.d: $(ls /usr/lib/sysctl.d | paste -sd" " -)"
             echo "- /etc/update-motd.d: $(ls /etc/update-motd.d 2>&1 | paste -sd" " -); /etc/motd: $(wc -l < /etc/motd 2> /dev/null || echo none) lines"
-            echo "- needrestart: $(needrestart --version 2>&1 | grep -m 1 -i version)"
-            echo
-            echo "unattended-upgrades, dry run:"
-            echo
-            echo "\`\`\`"
-            unattended-upgrade --dry-run -v 2>&1 | grep -E "Allowed origins|Packages that will be upgraded|No packages found"
-            echo "\`\`\`"
+            echo "- needrestart: $(dpkg-query -W -f "\${Version}" needrestart 2>&1)"
           ' | tee -a "$GITHUB_STEP_SUMMARY"
 
       # D-8: ssh-audit (Ubuntu's package) against the server's SSH: a report on the crypto, never a gate.
@@ -1716,7 +1701,7 @@ jobs:
             touch "/etc/apt/sources.list.d/$other.sources"; fails "a $other source without its server" "/etc/apt/keyrings/$other.asc is not the key step 1 pins"
             rm "/etc/apt/sources.list.d/$other.sources"
             # The Launchpad PPA: step 1 on Ubuntu removes it, and its check has it (Debian never had it).
-            if grep -q "Launchpad PPA" "$RECIPES_OS/01-packages.check.sh"; then
+            if grep -q ondrej "$RECIPES_OS/01-packages.sh"; then
               touch /etc/apt/keyrings/ondrej.asc; fails "the PPA key" "the Launchpad PPA is still a source"; rm /etc/apt/keyrings/ondrej.asc
               touch /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg; fails "the PPA key in trusted.gpg.d" "the Launchpad PPA is still a source"
               rm /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg

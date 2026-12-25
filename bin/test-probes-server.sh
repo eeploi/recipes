@@ -86,9 +86,11 @@ npm=$(npm --version)
 secrets=(--secret PLANTED --secret 203.0.113.7 --secret 203.0.113.10 --secret 2001:db8::10)
 args=("${secrets[@]}")
 # The OS's own security updates, as step 7 sets them: Ubuntu's by origin, Debian's by its pattern.
-# shellcheck disable=SC2016,SC1091 # the ${} is apt's; os-release is the server's
-case "$(. /etc/os-release && echo "$ID")" in
-  debian) apt_security='apt:^origin-pattern origin=Debian,codename=[$][{]distro_codename[}]-security,label=Debian-Security$' ;;
+# shellcheck source=bin/os-folders.sh
+. bin/os-folders.sh
+# shellcheck disable=SC2016 # the ${} is apt's
+case "$(os_folder)" in
+  debian-*) apt_security='apt:^origin-pattern origin=Debian,codename=[$][{]distro_codename[}]-security,label=Debian-Security$' ;;
   *) apt_security='apt:^allowed-origin [$][{]distro_id[}]:[$][{]distro_codename[}]-security$' ;;
 esac
 # shellcheck disable=SC2016 # the ${} is apt's
