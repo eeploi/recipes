@@ -1009,12 +1009,20 @@ jobs:
       matrix:
         target: *targets
         # D-7: one PHP, 8.5, stands for every sury.org PHP. Each database as first-boot.conf names
-        # it, the same as CI_SERVER_DATABASES in bin/release.
+        # it, the same as CI_SERVER_DATABASES in bin/release, with its source in step 1, its server
+        # package and its source's site.
         database: [mariadb-server, mysql-server, postgresql]
+        include:
+          - { database: mariadb-server, db_source: mariadb, db_package: mariadb-server, db_site: deb.mariadb.org }
+          - { database: mysql-server, db_source: mysql, db_package: mysql-server, db_site: repo.mysql.com }
+          - { database: postgresql, db_source: pgdg, db_package: postgresql-18, db_site: apt.postgresql.org }
     env:
       GH_TOKEN: ${{ github.token }}
       RENDER_PHP: '8.5'
       RENDER_DATABASE: ${{ matrix.database }}
+      DB_SOURCE: ${{ matrix.db_source }}
+      DB_PACKAGE: ${{ matrix.db_package }}
+      DB_SITE: ${{ matrix.db_site }}
       RECIPES_OS: ${{ matrix.target.os }}
       OS_IMAGE: ${{ matrix.target.image }}
     steps:
@@ -1043,11 +1051,11 @@ jobs:
           echo "$changed"
           [ "$(grep -c '^>' <<< "$changed")" = 2 ]
 
-      # The admin step's reserved names are the helper's RESERVED_USERS and RESERVED_GROUPS, no more,
-      # no fewer.
+      # The admin step's reserved names are the helper's RESERVED_USERS and RESERVED_GROUPS and nginx
+      # (nginx.org's package makes that user and group in step 1), no more, no fewer.
       - name: the admin step's reserved names, the helper's
         run: |
-          diff <(sed -nE "s/^RESERVED_(USERS|GROUPS)='([^']*)'$/\2/p" "$RUNNER_TEMP/helper/eeploi-helper" | tr '|' '\n' | sort -u) \
+          diff <({ sed -nE "s/^RESERVED_(USERS|GROUPS)='([^']*)'$/\2/p" "$RUNNER_TEMP/helper/eeploi-helper"; echo nginx; } | tr '|' '\n' | sort -u) \
             <(sed -n '/case \$admin_user in/,/that name is reserved/p' first-boot/04-admin-user.sh \
               | sed -e 's/case \$admin_user in//' -e 's/).*//' | tr -s ' |\\' '\n' | grep . | sort -u)
 
@@ -1087,7 +1095,7 @@ jobs:
           # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
           # the container's overlay.
           touch "$RUNNER_TEMP/eeploi-swap"
-          docker run -d --name server -e RENDER_PHP -e RENDER_DATABASE -e RECIPES_OS --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+          docker run -d --name server -e RENDER_PHP -e RENDER_DATABASE -e DB_SOURCE -e DB_PACKAGE -e DB_SITE -e RECIPES_OS --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v "$PWD:/recipes:ro" -v "$RUNNER_TEMP/helper/ci:/helper:ro" -v "$RUNNER_TEMP/www:/www:ro" \
             -v /lib/modules:/lib/modules:ro -w /recipes server
           timeout 120 bash -c 'until docker exec server systemctl is-system-running 2>/dev/null | grep -qE "^(running|degraded)$"; do sleep 2; done'
@@ -1362,16 +1370,10 @@ jobs:
         run: |
           docker exec server bash -euc '
             v=$(sed -n "s/^PHP=//p" /etc/eeploi/recipes.conf)
-            case "$RENDER_DATABASE" in
-              mariadb-server) db="mariadb-server deb.mariadb.org" ;;
-              mysql-server) db="mysql-server repo.mysql.com" ;;
-              postgresql) db="postgresql-18 apt.postgresql.org" ;;
-            esac
             for other in mariadb mysql pgdg; do
-              case "$RENDER_DATABASE:$other" in mariadb-server:mariadb | mysql-server:mysql | postgresql:pgdg) continue ;; esac
-              [ ! -e "/etc/apt/sources.list.d/$other.sources" ] || { echo "the $other source is there"; exit 1; }
+              [ "$other" = "$DB_SOURCE" ] || [ ! -e "/etc/apt/sources.list.d/$other.sources" ] || { echo "the $other source is there"; exit 1; }
             done
-            python3 - "nginx nginx.org" "php$v-fpm packages.sury.org" "nodejs deb.nodesource.com" "redis-server packages.redis.io" "$db" <<'"'"'PY'"'"'
+            python3 - "nginx nginx.org" "php$v-fpm packages.sury.org" "nodejs deb.nodesource.com" "redis-server packages.redis.io" "$DB_PACKAGE $DB_SITE" <<'"'"'PY'"'"'
           import importlib.machinery, importlib.util, sys
           import apt
           loader = importlib.machinery.SourceFileLoader("uu", "/usr/bin/unattended-upgrade")
@@ -1492,7 +1494,7 @@ jobs:
       - name: server, server-report in the summary
         if: ${{ !cancelled() }}
         run: |
-          { echo "## server-report, PHP $RENDER_PHP (with the test's planted secrets and banned IP)"; echo; echo '```json'
+          { echo "## server-report, $RENDER_DATABASE (with the test's planted secrets and banned IP)"; echo; echo '```json'
             docker exec server python3 -m json.tool /root/server-report.json || echo '(no report: the test above stopped before it)'
             echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -1508,7 +1510,7 @@ jobs:
 
       # npm, as the deploy user runs it: the one Node.js bundles, with nothing else printed, and
       # no update notice. It reads an npm: alias in overrides: a project whose override puts
-      # kind-of in is-number's place installs kind-of there.
+      # kind-of in the place of is-odd's is-number installs kind-of there.
       - name: server, npm
         run: |
           docker exec server runuser -u deploy -- env -i HOME=/home/deploy PATH=/usr/local/bin:/usr/bin:/bin bash -euc '
@@ -1519,7 +1521,7 @@ jobs:
             [ "$(npm config get update-notifier)" = false ]
             d=$(mktemp -d)
             cd "$d"
-            printf "%s\n" "{\"name\": \"alias-test\", \"version\": \"1.0.0\", \"dependencies\": {\"is-number\": \"7.0.0\"}," \
+            printf "%s\n" "{\"name\": \"alias-test\", \"version\": \"1.0.0\", \"dependencies\": {\"is-odd\": \"3.0.1\"}," \
               "\"overrides\": {\"is-number\": \"npm:kind-of@6.0.3\"}}" > package.json
             npm install --ignore-scripts --no-audit --no-fund
             grep -qF "\"name\": \"kind-of\"" node_modules/is-number/package.json
@@ -1597,88 +1599,83 @@ jobs:
             [ "$(stat -c %i "$composer")" = "$inode" ]
             bash /root/check'
 
-      # D-35: step 1's check fails on another key, another source, no source and no key for each
-      # source step 1 added (the database's of this build), on another pin or none, on a package
-      # held to its major from another source (Ubuntu's version), on the MySQL bind file changed
-      # (MySQL's build), and on the Launchpad PPA's key or source back. A second database's source
-      # needs its server too.
+      # D-35: step 1's check fails, with its own message, on another key, another source, another
+      # key for it, no source and no key for each source step 1 added (the database's of this build),
+      # on another pin or none, on a package held to its major from another source (Ubuntu's
+      # version), on the MySQL bind file changed (MySQL's build), and on the Launchpad PPA's key or
+      # source back. A second database's source needs its server too.
       - name: server, the sources check
         run: |
           docker exec server bash -euc '
             bin/render.sh --check "$RECIPES_OS/01-packages.sh" > /root/check
             bash /root/check
-            fails() { if bash /root/check > /dev/null 2>&1; then echo "check passed with $1"; exit 1; fi; }
-            case "$RENDER_DATABASE" in
-              mariadb-server) db=mariadb ;;
-              mysql-server) db=mysql ;;
-              postgresql) db=pgdg ;;
-            esac
-            for name in nginx sury-php nodesource redis "$db"; do
+            # The check fails with $1, saying $2.
+            fails() {
+              if bash /root/check > /root/out 2>&1; then echo "check passed with $1"; exit 1; fi
+              grep -qF "$2" /root/out || { cat /root/out; echo "check failed on another line with $1"; exit 1; }
+            }
+            back() { cp "/root/$name.asc" "$key"; cp "/root/$name.sources" "$src"; }
+            for name in nginx sury-php nodesource redis "$DB_SOURCE"; do
               key=/etc/apt/keyrings/$name.asc src=/etc/apt/sources.list.d/$name.sources
               cp "$key" "$src" /root/
-              back() { cp "/root/$name.asc" "$key"; cp "/root/$name.sources" "$src"; }
-              echo >> "$key"; fails "another $name key"; back
-              sed -i "s|^URIs: .*|URIs: https://mirror.example/apt|" "$src"; fails "another $name source"; back
-              sed -i "s|^Signed-By: .*|Signed-By: /etc/apt/keyrings/other.asc|" "$src"; fails "another key for $name"; back
-              rm "$src"; fails "no $name source"; back
-              rm "$key"; fails "no $name key"; back
+              echo >> "$key"; fails "another $name key" "$key is not the key step 1 pins"; back
+              sed -i "s|^URIs: .*|URIs: https://mirror.example/apt|" "$src"; fails "another $name source" "$src is not the source step 1 writes"; back
+              sed -i "s|^Signed-By: .*|Signed-By: /etc/apt/keyrings/other.asc|" "$src"; fails "another key for $name" "$src is not the source step 1 writes"; back
+              rm "$src"; fails "no $name source" "$src is not the source step 1 writes"; back
+              rm "$key"; fails "no $name key" "$key is not the key step 1 pins"; back
             done
             for pin in nginx redis; do
               f=/etc/apt/preferences.d/$pin.pref
               cp "$f" /root/
-              sed -i "s/^Pin-Priority: .*/Pin-Priority: 500/" "$f"; fails "the $pin pin at 500"
-              rm "$f"; fails "no $pin pin"
+              sed -i "s/^Pin-Priority: .*/Pin-Priority: 500/" "$f"; fails "the $pin pin at 500" "$f is not the pin step 1 writes"
+              rm "$f"; fails "no $pin pin" "$f is not the pin step 1 writes"
               cp "/root/$pin.pref" "$f"
             done
             # A package from another source: its version as Ubuntu gives it, in dpkg'"'"'s status only.
             cp /var/lib/dpkg/status /root/dpkg-status
             php=$(sed -n "s/^PHP=//p" /etc/eeploi/recipes.conf)
-            case "$RENDER_DATABASE" in
-              mariadb-server) dbpkg=mariadb-server ;;
-              mysql-server) dbpkg=mysql-server ;;
-              postgresql) dbpkg=postgresql-18 ;;
-            esac
-            for pkg in nginx "php$php-fpm" nodejs redis-server "$dbpkg"; do
+            for pkg in nginx "php$php-fpm" nodejs redis-server "$DB_PACKAGE"; do
               awk -v p="$pkg" "/^Package: /{hit = (\$2 == p)} hit && /^Version: /{\$0 = \"Version: 1.0-0ubuntu1\"} {print}" \
                 /root/dpkg-status > /var/lib/dpkg/status
               [ "$(dpkg-query -W -f "\${Version}" "$pkg")" = 1.0-0ubuntu1 ]
-              fails "$pkg from another source"
+              fails "$pkg from another source" "$pkg 1.0-0ubuntu1 is not from its source at the major step 1 holds"
               cp /root/dpkg-status /var/lib/dpkg/status
             done
-            if [ "$RENDER_DATABASE" = mysql-server ]; then
+            if [ "$DB_SOURCE" = mysql ]; then
               f=/etc/mysql/mysql.conf.d/eeploi.cnf
               cp "$f" /root/
-              sed -i "s/^bind-address = .*/bind-address = 0.0.0.0/" "$f"; fails "MySQL on every address"
-              rm "$f"; fails "no MySQL bind file"
+              sed -i "s/^bind-address = .*/bind-address = 0.0.0.0/" "$f"; fails "MySQL on every address" "$f is not the file step 1 writes"
+              rm "$f"; fails "no MySQL bind file" "$f is not the file step 1 writes"
               cp /root/eeploi.cnf "$f"
             fi
-            other=pgdg; [ "$db" != pgdg ] || other=mariadb
-            touch "/etc/apt/sources.list.d/$other.sources"; fails "a $other source without its server"
+            other=pgdg; [ "$DB_SOURCE" != pgdg ] || other=mariadb
+            touch "/etc/apt/sources.list.d/$other.sources"; fails "a $other source without its server" "/etc/apt/keyrings/$other.asc is not the key step 1 pins"
             rm "/etc/apt/sources.list.d/$other.sources"
-            touch /etc/apt/keyrings/ondrej.asc; fails "the PPA key"; rm /etc/apt/keyrings/ondrej.asc
-            touch /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg; fails "the PPA key in trusted.gpg.d"; rm /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg
-            touch /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources; fails "the PPA source"
+            touch /etc/apt/keyrings/ondrej.asc; fails "the PPA key" "the Launchpad PPA is still a source"; rm /etc/apt/keyrings/ondrej.asc
+            touch /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg; fails "the PPA key in trusted.gpg.d" "the Launchpad PPA is still a source"
+            rm /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg
+            touch /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources; fails "the PPA source" "the Launchpad PPA is still a source"
             rm /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources
             bash /root/check'
 
       # Each database as eeploi-helper logs in to it: MariaDB's and MySQL's root over the socket
-      # (unix_socket, auth_socket), PostgreSQL's postgres by peer; each at the version of its
-      # source, and MySQL on 127.0.0.1 only (classic and X protocol).
+      # (unix_socket, auth_socket), PostgreSQL's postgres by peer; and MySQL on 127.0.0.1 only
+      # (classic and X protocol). Step 1's check holds each major.
       - name: server, the database
         run: |
           docker exec server bash -euc '
             case "$RENDER_DATABASE" in
               mariadb-server)
-                v=$(mariadb -N -e "SELECT VERSION()"); echo "$v"; [[ $v == 12.3.* ]] ;;
+                mariadb -N -e "SELECT VERSION()" ;;
               mysql-server)
-                v=$(mysql -N -e "SELECT VERSION()"); echo "$v"; [[ $v == 9.7.* ]]
+                mysql -N -e "SELECT VERSION()"
                 ss -Hltn > /root/listen
                 cat /root/listen
                 grep -qE "127[.]0[.]0[.]1:3306 " /root/listen
                 grep -qE "127[.]0[.]0[.]1:33060 " /root/listen
                 if grep -E ":(3306|33060) " /root/listen | grep -vqE "127[.]0[.]0[.]1:"; then echo "MySQL listens on another address"; exit 1; fi ;;
               postgresql)
-                v=$(runuser -u postgres -- psql -tAc "SHOW server_version"); echo "$v"; [[ $v == 18.* ]] ;;
+                runuser -u postgres -- psql -tAc "SHOW server_version" ;;
             esac'
 
       # D-8: Lynis, last, on the server as the steps and recipe-run left it: a report to find what we

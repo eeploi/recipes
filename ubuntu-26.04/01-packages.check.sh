@@ -32,10 +32,10 @@ pinned_source() {
 }
 installed() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null)" = installed ]; }
 from_source() {
-  local version
-  installed "$1" || { echo "$1 is not installed" >&2; exit 1; }
-  version=$(dpkg-query -W -f '${Version}' "$1")
-  [[ $version =~ $2 ]] || { echo "$1 $version is not from its source at the major step 1 holds" >&2; exit 1; }
+  local status
+  status=$(dpkg-query -W -f '${db:Status-Status} ${Version}' "$1" 2> /dev/null) || true
+  [[ $status == 'installed '* ]] || { echo "$1 is not installed" >&2; exit 1; }
+  [[ ${status#installed } =~ $2 ]] || { echo "$1 ${status#installed } is not from its source at the major step 1 holds" >&2; exit 1; }
 }
 # nginx: nginx.org's 1.30, held there by its pin.
 pinned_source nginx 9e1dde9a3501229679707fc7581379c488a00b2f936292ae11bfb9f992f47171 https://nginx.org/packages/ubuntu "$VERSION_CODENAME" nginx

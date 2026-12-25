@@ -26,9 +26,10 @@ else
     [[ -n $admin_user && -n $admin_key && -n $admin_hash ]] || admin_fail 'a name, a key and a password hash, all three or none'
     # Letters only, so never a site user's name (those have a _).
     [[ $admin_user =~ ^[a-z]{3,12}$ ]] || admin_fail 'the name is 3 to 12 lowercase letters'
-    # The names the helper keeps (its RESERVED_USERS and RESERVED_GROUPS), the panels' homes among them.
+    # The names the helper keeps (its RESERVED_USERS and RESERVED_GROUPS), the panels' homes among them;
+    # and nginx, the user and group nginx.org's package makes in step 1.
     case $admin_user in
-      root | eeploi | ploi | forge | ubuntu | www-data | postgres | mysql | redis | nobody | nogroup | admin | wheel | sudo | adm \
+      root | eeploi | ploi | forge | ubuntu | www-data | postgres | mysql | redis | nobody | nogroup | nginx | admin | wheel | sudo | adm \
         | staff | shadow | disk | kmem | tty | utmp | crontab | docker | lxd | incus | incus-admin | libvirt | libvirt-qemu | kvm \
         | video | render | input | sgx | systemd-journal | systemd-network | lpadmin | sambashare | operator | daemon | bin | sys \
         | backup | syslog | ssl-cert) admin_fail 'that name is reserved' ;;

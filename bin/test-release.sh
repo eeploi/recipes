@@ -127,8 +127,9 @@ os=${oses[0]}
 job() { printf '{"name":"%s","status":"%s","conclusion":%s}' "$1" "${2:-completed}" "${3:-\"success\"}"; }
 all=$(job check) passed="\`check\`"
 for o in "${oses[@]}"; do
-  all+=",$(job "server ($o, mariadb-server)"),$(job "server ($o, mysql-server)"),$(job "server ($o, postgresql)")"
-  passed+=", \`server ($o, mariadb-server)\`, \`server ($o, mysql-server)\`, \`server ($o, postgresql)\`"
+  for d in mariadb-server mysql-server postgresql; do
+    all+=",$(job "server ($o, $d)")" passed+=", \`server ($o, $d)\`"
+  done
 done
 # The helper release GitHub gives: eeploi-helper 1.2.3, signed with a helper test key, the copy's
 # HELPER_PUBKEY; and the same file signed with another key (GH_FAIL=helperkey).

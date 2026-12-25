@@ -34,7 +34,7 @@ http {
     include /etc/nginx/conf.d/*.conf;
     include /etc/nginx/sites-enabled/*;
 }' ] || { echo 'nginx.conf is not the one step 8 writes' >&2; exit 1; }
-[ -d /etc/nginx/sites-available ] && [ -d /etc/nginx/sites-enabled ] || { echo 'no sites-available or sites-enabled' >&2; exit 1; }
+for d in sites-available sites-enabled; do [ -d "/etc/nginx/$d" ] || { echo "/etc/nginx/$d is missing" >&2; exit 1; }; done
 [ ! -e /etc/nginx/conf.d/default.conf ] || { echo "nginx's default site is on (conf.d/default.conf)" >&2; exit 1; }
 # No nginx version in a header or an error page: no file nginx reads turns server_tokens on again (on
 # or build), in any block. Comments don't count. A rough reading, not the probe's: a # inside a

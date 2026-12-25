@@ -41,12 +41,9 @@ trap restore EXIT
 # print.
 database=${RENDER_DATABASE:?the database the server was built with}
 case "$database" in
-  mariadb-server)
-    plant /etc/mysql/mariadb.conf.d/99-planted.cnf <<< $'[mysqld]\nplanted-option = PLANTED-mysql'
-    db_expect=('mysql:^option bind-address 127[.]0[.]0[.]1$' 'versions:^package mariadb-server ') ;;
-  mysql-server)
-    plant /etc/mysql/mysql.conf.d/99-planted.cnf <<< $'[mysqld]\nplanted-option = PLANTED-mysql'
-    db_expect=('mysql:^option bind-address 127[.]0[.]0[.]1$' 'versions:^package mysql-server ') ;;
+  mariadb-server | mysql-server)
+    plant "/etc/mysql/${database%-server}.conf.d/99-planted.cnf" <<< $'[mysqld]\nplanted-option = PLANTED-mysql'
+    db_expect=('mysql:^option bind-address 127[.]0[.]0[.]1$' "versions:^package $database ") ;;
   postgresql)
     plant /etc/postgresql/18/main/conf.d/99-planted.conf <<< "primary_conninfo = 'host=db.example password=PLANTED-pg'"
     db_expect=('postgresql:^cluster 18/main port 5432$' 'postgresql:^cluster 18/main listen_addresses localhost$'
@@ -83,8 +80,8 @@ systemctl restart redis-server
 fail2ban-client set sshd banip 203.0.113.7 > /dev/null
 
 composer=$(COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-plugins --no-interaction 2> /dev/null | awk '{ print $3; exit }')
-npm=$(sed -n 's/^  "version": "\([^"]*\)",*$/\1/p' /usr/lib/node_modules/npm/package.json | head -n 1)
-[[ $npm =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "no npm version in Node.js's npm: $npm" >&2; exit 1; }
+npm=$(npm --version)
+[[ $npm =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "npm --version gives no version: $npm" >&2; exit 1; }
 # eeploi's addresses (bin/render.sh), in the ignore list of every jail, never show either.
 secrets=(--secret PLANTED --secret 203.0.113.7 --secret 203.0.113.10 --secret 2001:db8::10)
 args=("${secrets[@]}")
