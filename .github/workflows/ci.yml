@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, debian-13] # debian-13: for the try-out before its draft pull request, then gone
 
 permissions:
   contents: read
