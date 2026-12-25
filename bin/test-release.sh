@@ -108,7 +108,15 @@ esac
 EOF
 chmod 755 "$t/stubs/gh"
 
-minisign -G -W -p "$t/key.pub" -s "$t/key.key" >/dev/null
+# key <name>: a test key pair, $t/<name>.pub and $t/<name>.key, Ed25519 (RW…), the only kind HELPER_PUBKEY
+# and Ubuntu's minisign take. minisign 2 makes SLH-DSA unless -E; minisign 0.11 has no -E, only Ed25519.
+keygen=(minisign -G -W)
+if grep -q '^-E ' <<< "$(minisign -h 2>&1)"; then keygen+=(-E); fi
+key() {
+  "${keygen[@]}" -p "$t/$1.pub" -s "$t/$1.key" >/dev/null
+  grep -qxE 'RW[A-Za-z0-9+/]{54}' "$t/$1.pub" || { echo "test-release: test key $1 is not Ed25519 (RW…)" >&2; exit 1; }
+}
+key key
 # The copy's OS folders (bin/os-folders.sh), os the first: a manifest of each, and CI's server jobs
 # of each, which bin/release asks for. job <name> [<status>] [<conclusion, JSON>]: one job of a CI
 # run, as GitHub gives it. all: every job bin/release asks for, passed; passed: how it lists them.
@@ -126,7 +134,7 @@ done
 # HELPER_PUBKEY; and the same file signed with another key (GH_FAIL=helperkey).
 mkdir -p "$t/helpers/signed" "$t/helpers/other"
 for k in helper other; do
-  minisign -G -W -p "$t/$k.pub" -s "$t/$k.key" >/dev/null
+  key "$k"
   d=signed; [ "$k" = helper ] || d=other
   printf "#!/bin/sh\nVERSION='1.2.3'\n" > "$t/helpers/$d/eeploi-helper"
   minisign -S -H -s "$t/$k.key" -m "$t/helpers/$d/eeploi-helper" >/dev/null
