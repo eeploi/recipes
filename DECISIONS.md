@@ -339,7 +339,8 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **Why:** the same versions on every OS a release supports, chosen by eeploi and not by an Ubuntu release, with a new major when eeploi takes it.
 - **Accepted:**
   - Each key's expiry. MySQL's (`BCA43417C3B485DD128EC6D4B7B3B788A8D3785C`) expires on 2027-10-23 and sury.org's on 2028-02-04 (D-12). nginx.org's (`8540A6F18833A80E9C1653A42FD21310B49F6B46`), NodeSource's (`6F71F525282841EEDAF851B42F59B5F99B1BE0B4`), packages.redis.io's (`7D18B3118601AE8E7164060C1DAFBC586C45B649`), mariadb.org's (`177F4010FE56CA3336300305F1656F24C74CD1D8`) and apt.postgresql.org's (`B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8`) don't expire. A renewed or rotated key needs a new pin, in a new release.
-  - packages.sury.org also has libraries PHP uses (PCRE and GD among them) in newer builds than Ubuntu's, and apt takes the higher version. sury.org gets no pin: the package names hold PHP's major.
+  - Each source can also give packages eeploi doesn't take from it, and apt takes the higher version, at install and in unattended-upgrades: packages.sury.org's libraries PHP uses (PCRE and GD among them), apt.postgresql.org's `libpq5`, mariadb.org's `mysql-common`. No source is pinned below Ubuntu's archive; the package names hold PHP's and PostgreSQL's major.
+  - MySQL's own source builds for amd64 only: step 1 stops at once for MySQL on another CPU.
   - mariadb.org's source sends apt on to a mirror; the pinned key decides what apt takes from it.
   - MySQL's own server listens on every address: step 1 writes `/etc/mysql/mysql.conf.d/eeploi.cnf` with `bind-address` and `mysqlx-bind-address` at `127.0.0.1` before it installs MySQL.
   - New servers only: a server built earlier keeps Ubuntu's packages, and its check of step 1 fails (D-10).

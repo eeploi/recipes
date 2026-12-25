@@ -1528,23 +1528,25 @@ jobs:
             cd
             rm -rf "$d"'
 
-      # Step 1's check fails on Ubuntu's globalignorefile back in npm's builtin config, on the
-      # update notice back on, and on it turned on again after it is off.
+      # Step 1's check fails on npm's update notice back on (its line gone, or turned on again after
+      # it) and on an older release's npm in /usr/local. A Node.js update keeps the notice off: a
+      # reinstall runs its preinst, which removes /usr/lib/node_modules/npm.
       - name: server, the npm check
         run: |
           docker exec server bash -euc '
-            npmrc=/usr/lib/node_modules/npm/npmrc
+            npmrc=/usr/etc/npmrc
             bin/render.sh --check "$RECIPES_OS/01-packages.sh" > /root/check
+            fails() { if bash /root/check > /root/out 2>&1; then echo "check passed with $1"; exit 1; fi; grep -qF "$2" /root/out || { cat /root/out; exit 1; }; }
             cp "$npmrc" /root/npmrc
-            echo globalignorefile=/etc/npmignore >> "$npmrc"
-            if bash /root/check; then echo "check passed with globalignorefile"; exit 1; fi
+            sed -i "/^update-notifier=/d" "$npmrc"; fails "the update notice" "npm'"'"'s global config is not the one step 1 writes"
             cp /root/npmrc "$npmrc"
-            sed -i "/^update-notifier=/d" "$npmrc"
-            if bash /root/check; then echo "check passed with the update notice"; exit 1; fi
+            echo "update-notifier = true" >> "$npmrc"; fails "the update notice on again" "npm'"'"'s global config is not the one step 1 writes"
             cp /root/npmrc "$npmrc"
-            echo "update-notifier = true" >> "$npmrc"
-            if bash /root/check; then echo "check passed with the update notice on again"; exit 1; fi
-            cp /root/npmrc "$npmrc"
+            mkdir -p /usr/local/lib/node_modules/npm; fails "an older npm" "an older release'"'"'s npm is in /usr/local"
+            rm -r /usr/local/lib/node_modules/npm
+            DEBIAN_FRONTEND=noninteractive apt-get install --reinstall -yq nodejs > /dev/null
+            [ ! -e /usr/lib/node_modules/npm/npmrc ]
+            [ "$(runuser -u deploy -- env -i HOME=/home/deploy PATH=/usr/bin:/bin npm config get update-notifier)" = false ]
             bash /root/check'
 
       # Composer, as the deploy user runs it: the release step 1 pins. Step 1's Composer block (from
@@ -1603,7 +1605,7 @@ jobs:
       # key for it, no source and no key for each source step 1 added (the database's of this build),
       # on another pin or none, on a package held to its major from another source (Ubuntu's
       # version), on the MySQL bind file changed (MySQL's build), and on the Launchpad PPA's key or
-      # source back. A second database's source needs its server too.
+      # source back. A second database's source needs its server too. Then step 1 runs again.
       - name: server, the sources check
         run: |
           docker exec server bash -euc '
@@ -1656,14 +1658,32 @@ jobs:
             rm /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg
             touch /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources; fails "the PPA source" "the Launchpad PPA is still a source"
             rm /etc/apt/sources.list.d/ondrej-ubuntu-php-resolute.sources
+            bash /root/check
+            # Step 1 again, as on a live server (no DATABASE), with keys that are not the ones it pins,
+            # as after a key is pinned anew: it writes every key and source again, the database'"'"'s too,
+            # before apt reads them, and the check passes.
+            RENDER_DATABASE= bin/render.sh --step "$RECIPES_OS/01-packages.sh" > /root/step-01
+            grep -qxF "DATABASE='"'"''"'"'" /root/step-01
+            echo > /etc/apt/keyrings/nginx.asc
+            echo > "/etc/apt/keyrings/$DB_SOURCE.asc"
+            bash /root/step-01 > /dev/null
             bash /root/check'
 
       # Each database as eeploi-helper logs in to it: MariaDB's and MySQL's root over the socket
       # (unix_socket, auth_socket), PostgreSQL's postgres by peer; and MySQL on 127.0.0.1 only
-      # (classic and X protocol). Step 1's check holds each major.
+      # (classic and X protocol). Step 1's check holds each major. The image's policy-rc.d kept
+      # the package from starting its server, as a server's install and boot do: it is enabled,
+      # and starts here.
       - name: server, the database
         run: |
           docker exec server bash -euc '
+            case "$RENDER_DATABASE" in
+              mariadb-server) enabled=mariadb unit=mariadb ;;
+              mysql-server) enabled=mysql unit=mysql ;;
+              postgresql) enabled=postgresql unit=postgresql@18-main ;;
+            esac
+            systemctl is-enabled "$enabled"
+            systemctl start "$unit"
             case "$RENDER_DATABASE" in
               mariadb-server)
                 mariadb -N -e "SELECT VERSION()" ;;

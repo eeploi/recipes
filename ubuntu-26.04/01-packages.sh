@@ -18,12 +18,16 @@ apt_update() {
   done
   printf '%s\n' "$out"
 }
+# MySQL's own source builds it for amd64 only: on another CPU apt would take Ubuntu's MySQL. Before
+# anything changes.
+if [ "${DATABASE:-}" = mysql-server ] && [ "$(dpkg --print-architecture)" != amd64 ]; then
+  echo "MySQL's own source has no build for $(dpkg --print-architecture): MariaDB or PostgreSQL, or an amd64 server." >&2
+  exit 1
+fi
 # D-5: the Launchpad PPA an older release added has no builds for new Ubuntu releases: its source
 # and key go.
 rm -f /etc/apt/keyrings/ondrej.asc /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg~ \
   /etc/apt/sources.list.d/ondrej-ubuntu-php-*.list /etc/apt/sources.list.d/ondrej-ubuntu-php-*.sources
-apt_update
-apt-get install -yq curl gnupg ca-certificates unzip git ufw fail2ban unattended-upgrades needrestart acl minisign
 # D-35: nginx and what a site's own code uses come from each project's own package source, one major
 # version a release, the same on every OS. Each is a fixed source, read with its own key only
 # (Signed-By), the key pinned here byte for byte. No fallback to Ubuntu's packages: the server gets
@@ -256,15 +260,14 @@ VwcszHJ0z+G0kL/ZZDxm1NgJ3t+aHuU7g2g7S2Rds51ga0RnpLMn2ZINmUr9fVRm
 KEY
 apt_source redis https://packages.redis.io/deb resolute main
 printf 'Package: redis redis-server redis-tools redis-sentinel\nPin: version 6:8.*\nPin-Priority: 990\n' > /etc/apt/preferences.d/redis.pref
-# The database chosen, if any, and only its source: the newest LTS of MariaDB or MySQL, held there
-# by the source's channel, or PostgreSQL 18, by its package's name. A live server has no DATABASE
-# (step 1 is a window step), and gets none.
-db_package=''
-case "${DATABASE:-}" in
-  mariadb-server)
-    # MariaDB 12.3 (LTS), from mariadb.org's mirrors. Key 177F4010FE56CA3336300305F1656F24C74CD1D8
-    # (RSA 4096, no expiry), from https://mariadb.org/mariadb_release_signing_key.pgp.
-    cat > /etc/apt/keyrings/mariadb.asc <<'KEY'
+# The database chosen, if any: the newest LTS of MariaDB or MySQL, held there by the source's
+# channel, or PostgreSQL 18, by its package's name. Its source, and each database source already
+# here, written again: a run on a live server has no DATABASE (step 1 is a window step), and a key
+# pinned anew in a later release reaches it too.
+# MariaDB 12.3 (LTS), from mariadb.org's mirrors. Key 177F4010FE56CA3336300305F1656F24C74CD1D8
+# (RSA 4096, no expiry), from https://mariadb.org/mariadb_release_signing_key.pgp.
+if [ "${DATABASE:-}" = mariadb-server ] || [ -e /etc/apt/sources.list.d/mariadb.sources ]; then
+  cat > /etc/apt/keyrings/mariadb.asc <<'KEY'
 -----BEGIN PGP PUBLIC KEY BLOCK-----
 
 xsFNBFb8EKsBEADwGmleOSVThrbCyCVUdCreMTKpmD5p5aPz/0jc66050MAb71Hv
@@ -370,12 +373,12 @@ POSFCA4JUoRPDcrl/sI3fuq2dIOE/BJ2r8dV+LddiR+iukhXRwJXH8RVVEUS
 =mCOI
 -----END PGP PUBLIC KEY BLOCK-----
 KEY
-    apt_source mariadb https://deb.mariadb.org/12.3/ubuntu resolute main
-    db_package=mariadb-server ;;
-  mysql-server)
-    # MySQL 9.7 (LTS), from repo.mysql.com. Key BCA43417C3B485DD128EC6D4B7B3B788A8D3785C (RSA 4096,
-    # from https://repo.mysql.com/RPM-GPG-KEY-mysql-2025; D-35: it expires 2027-10-23).
-    cat > /etc/apt/keyrings/mysql.asc <<'KEY'
+  apt_source mariadb https://deb.mariadb.org/12.3/ubuntu resolute main
+fi
+# MySQL 9.7 (LTS), from repo.mysql.com. Key BCA43417C3B485DD128EC6D4B7B3B788A8D3785C (RSA 4096,
+# from https://repo.mysql.com/RPM-GPG-KEY-mysql-2025; D-35: it expires 2027-10-23).
+if [ "${DATABASE:-}" = mysql-server ] || [ -e /etc/apt/sources.list.d/mysql.sources ]; then
+  cat > /etc/apt/keyrings/mysql.asc <<'KEY'
 -----BEGIN PGP PUBLIC KEY BLOCK-----
 
 mQINBGU2rNoBEACSi5t0nL6/Hj3d0PwsbdnbY+SqLUIZ3uWZQm6tsNhvTnahvPPZ
@@ -429,16 +432,16 @@ udMv77etKsN/mPdhJotVLMUpzeespcu5G2qqc5zt
 =6wRS
 -----END PGP PUBLIC KEY BLOCK-----
 KEY
-    apt_source mysql https://repo.mysql.com/apt/ubuntu resolute mysql-9.7-lts
-    # MySQL's own package listens on every address, Ubuntu's on 127.0.0.1 only: this file keeps it
-    # local, as before, and comes before the install, so MySQL never listens elsewhere.
-    install -d -m 755 /etc/mysql/mysql.conf.d
-    printf '[mysqld]\nbind-address = 127.0.0.1\nmysqlx-bind-address = 127.0.0.1\n' > /etc/mysql/mysql.conf.d/eeploi.cnf
-    db_package=mysql-server ;;
-  postgresql)
-    # PostgreSQL 18, from apt.postgresql.org (PGDG). Key B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
-    # (RSA 4096, no expiry), from https://www.postgresql.org/media/keys/ACCC4CF8.asc.
-    cat > /etc/apt/keyrings/pgdg.asc <<'KEY'
+  apt_source mysql https://repo.mysql.com/apt/ubuntu resolute mysql-9.7-lts
+  # MySQL's own package listens on every address, Ubuntu's on 127.0.0.1 only: this file keeps it
+  # local, as before, and comes before the install, so MySQL never listens elsewhere.
+  install -d -m 755 /etc/mysql/mysql.conf.d
+  printf '[mysqld]\nbind-address = 127.0.0.1\nmysqlx-bind-address = 127.0.0.1\n' > /etc/mysql/mysql.conf.d/eeploi.cnf
+fi
+# PostgreSQL 18, from apt.postgresql.org (PGDG). Key B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+# (RSA 4096, no expiry), from https://www.postgresql.org/media/keys/ACCC4CF8.asc.
+if [ "${DATABASE:-}" = postgresql ] || [ -e /etc/apt/sources.list.d/pgdg.sources ]; then
+  cat > /etc/apt/keyrings/pgdg.asc <<'KEY'
 -----BEGIN PGP PUBLIC KEY BLOCK-----
 
 mQINBE6XR8IBEACVdDKT2HEH1IyHzXkb4nIWAY7echjRxo7MTcj4vbXAyBKOfjja
@@ -517,10 +520,17 @@ Gtz3cydIohvNO9d90+29h0eGEDYti7j7maHkBKUAwlcPvMg5m3Y=
 =DA1T
 -----END PGP PUBLIC KEY BLOCK-----
 KEY
-    apt_source pgdg https://apt.postgresql.org/pub/repos/apt resolute-pgdg main
-    db_package=postgresql-18 ;;
+  apt_source pgdg https://apt.postgresql.org/pub/repos/apt resolute-pgdg main
+fi
+case "${DATABASE:-}" in
+  mariadb-server | mysql-server) db_package=$DATABASE ;;
+  postgresql) db_package=postgresql-18 ;;
+  *) db_package='' ;;
 esac
+# Every source and key is in place before apt reads them: a key pinned anew replaces the old one
+# before apt checks a source with it.
 apt_update
+apt-get install -yq curl gnupg ca-certificates unzip git ufw fail2ban unattended-upgrades needrestart acl minisign
 # Without recommends: here they brought a desktop terminal (alacritty), fonts, X11 tools and webpack;
 # every program a site needs is a dependency. The line above keeps its few (fail2ban's).
 # gmp, soap and bz2 too: apps require them (gmp: elliptic-curve crypto) and a developer's PHP has them.
@@ -529,9 +539,13 @@ apt-get install -yq --no-install-recommends nginx redis-server supervisor nodejs
   php$PHP-bcmath php$PHP-intl php$PHP-gd php$PHP-redis php$PHP-mysql php$PHP-pgsql php$PHP-sqlite3 \
   php$PHP-gmp php$PHP-soap php$PHP-bz2
 # npm comes with Node.js and is updated with it, by apt: its notice of a newer npm, which would ask
-# for an npm install of its own, is off. npm's builtin config, which Node.js's package doesn't ship,
-# written whole.
-echo 'update-notifier=false' > /usr/lib/node_modules/npm/npmrc
+# for an npm install of its own, is off. In npm's global config for its prefix, /usr, written whole:
+# each Node.js update removes /usr/lib/node_modules/npm, a builtin config in it too.
+install -d -m 755 /usr/etc
+echo 'update-notifier=false' > /usr/etc/npmrc
+# The npm an older release pinned in /usr/local goes: it came first in PATH, ahead of Node.js's.
+rm -rf /usr/local/lib/node_modules/npm
+rm -f /usr/local/bin/npm /usr/local/bin/npx
 # The download below runs only once checked: pinned_download NAME URL SHA256 FILE downloads URL to
 # FILE, a temp file the caller made, and checks it against its pinned SHA256. A download that fails
 # or doesn't match: FILE goes, and the step stops with a message.
