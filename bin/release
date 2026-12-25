@@ -20,9 +20,9 @@ REPO=eeploi/recipes
 HELPER_REPO=eeploi/helper
 # The CI jobs that stand for the tests: each must have passed on the commit released. check stands
 # for each OS folder's own check job; server runs for each OS folder of the commit (bin/os-folders.sh)
-# and each PHP here, as "server (OS, PHP)". A job renamed in ci.yml must be renamed here too: a job
-# not found stops the release.
-CI_SERVER_PHP=(8.5 8.4)
+# and each database here, as "server (OS, DATABASE)". A job renamed in ci.yml must be renamed here
+# too: a job not found stops the release.
+CI_SERVER_DATABASES=(mariadb-server mysql-server postgresql)
 key=${RECIPES_KEY:-$HOME/.minisign/eeploi-recipes.key}
 check_only=
 [ "${1:-}" != --check ] || { check_only=1; shift; }
@@ -221,7 +221,7 @@ ok "helper v$min_helper is released, and its key matches HELPER_PUBKEY ($helper_
 # the push to main, passed as a whole, and each job in CI_JOBS there once, finished and passed.
 CI_JOBS=(check)
 while IFS= read -r os; do
-  for php in "${CI_SERVER_PHP[@]}"; do CI_JOBS+=("server ($os, $php)"); done
+  for database in "${CI_SERVER_DATABASES[@]}"; do CI_JOBS+=("server ($os, $database)"); done
 done <<< "$os_names"
 run=$(gh run list -R "$REPO" --commit "$head" --workflow ci.yml --event push --branch main --limit 1 \
   --json databaseId --jq '.[0].databaseId // ""') || fail "could not ask GitHub for CI on $short"

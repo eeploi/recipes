@@ -26,7 +26,7 @@ A probe prints the settings in effect for one piece of software, so a report can
 | `postgresql` | `ubuntu-26.04/01-postgresql.probe.sh` | `postgres -C`, per cluster | `cluster <v>/<name> <setting> <value>`: listen addresses, port, SSL, password encryption, max connections; `cluster <v>/<name> unreadable` for a cluster postgres can't read |
 | `mysql` | `ubuntu-26.04/01-mysql.probe.sh` | `mariadbd` or `mysqld --print-defaults` | `option <name> <value>`: bind address, port, networking, `local-infile`, max connections, secure transport, name resolve; `off` for one turned off with `skip-` or `disable-` |
 | `redis` | `ubuntu-26.04/01-redis.probe.sh` | `ss`, `redis-cli PING` | `listen <address:port>` or `listen none`; `password yes\|no\|unknown` (D-19) |
-| `versions` | `ubuntu-26.04/01-versions.probe.sh` | `dpkg-query`, npm's `package.json`, Composer's phar | `package <name> <version>` for nginx, PHP-FPM, PostgreSQL, MariaDB, MySQL, Redis, Node.js, npm, Composer; `npm <version>` and `composer <version>` for the ones in `/usr/local` |
+| `versions` | `ubuntu-26.04/01-versions.probe.sh` | `dpkg-query`, npm's `package.json`, Composer's phar | `package <name> <version>` for nginx, PHP-FPM, PostgreSQL, MariaDB, MySQL, Redis, Node.js, npm, Composer; `npm <version>` for the npm that runs first (an older release's in `/usr/local`, else the one Node.js bundles in `/usr/lib`), `composer <version>` for the one in `/usr/local` |
 
 For example, part of the `ssh` probe's output:
 

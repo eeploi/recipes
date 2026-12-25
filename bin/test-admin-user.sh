@@ -83,8 +83,8 @@ stops www-data "$ed" "$hash6"
 stops sudo "$ed" "$hash6"
 stops eeploi-ssh "$ed" "$hash6"
 stops shop_example "$ed" "$hash6"
-# The helper's reserved names, refused as such whether they exist here or not.
-for name in root eeploi ploi forge ubuntu postgres mysql redis admin wheel adm docker lxd incus libvirt kvm sgx; do
+# The reserved names (the helper's, and nginx), refused as such whether they exist here or not.
+for name in root eeploi ploi forge ubuntu postgres mysql redis nginx admin wheel adm docker lxd incus libvirt kvm sgx; do
   stops "$name" "$ed" "$hash6"
   grep -qxF 'No admin user made: that name is reserved' "$tmp/out" || { cat "$tmp/out"; fail "$name is not refused as reserved"; }
 done

@@ -127,8 +127,9 @@ os=${oses[0]}
 job() { printf '{"name":"%s","status":"%s","conclusion":%s}' "$1" "${2:-completed}" "${3:-\"success\"}"; }
 all=$(job check) passed="\`check\`"
 for o in "${oses[@]}"; do
-  all+=",$(job "server ($o, 8.5)"),$(job "server ($o, 8.4)")"
-  passed+=", \`server ($o, 8.5)\`, \`server ($o, 8.4)\`"
+  for d in mariadb-server mysql-server postgresql; do
+    all+=",$(job "server ($o, $d)")" passed+=", \`server ($o, $d)\`"
+  done
 done
 # The helper release GitHub gives: eeploi-helper 1.2.3, signed with a helper test key, the copy's
 # HELPER_PUBKEY; and the same file signed with another key (GH_FAIL=helperkey).
@@ -312,14 +313,14 @@ GH_RUN=$(run_json "$all" "$head" success pull_request) checks 1 "a run for a pul
   "✗ CI's run 42 is not for the push to main (pull_request main)"
 GH_RUN=$(run_json "$all" "$head" failure) checks 1 "a run that failed, its named jobs passed, stops the checks" \
   "✗ CI's run 42 on $short has not passed (completed/failure)"
-GH_RUN=$(run_json "$(job check),$(job "server ($os, 8.5)")") checks 1 "a job missing stops the checks" \
-  "✗ CI's run 42 on $short has no job named server ($os, 8.4)"
-GH_RUN=$(run_json "$(job check),$(job "server ($os, 8.5)"),$(job 'server (8.4)')") checks 1 "a job renamed stops the checks" \
-  "✗ CI's run 42 on $short has no job named server ($os, 8.4)"
+GH_RUN=$(run_json "$(job check),$(job "server ($os, mariadb-server)"),$(job "server ($os, postgresql)")") checks 1 "a job missing stops the checks" \
+  "✗ CI's run 42 on $short has no job named server ($os, mysql-server)"
+GH_RUN=$(run_json "$(job check),$(job "server ($os, mariadb-server)"),$(job 'server (mysql-server)'),$(job "server ($os, postgresql)")") checks 1 "a job renamed stops the checks" \
+  "✗ CI's run 42 on $short has no job named server ($os, mysql-server)"
 GH_RUN=$(run_json "") checks 1 "a run without jobs stops the checks" "✗ CI's run 42 on $short has no job named check"
-GH_RUN=$(run_json "$(job check),$(job "server ($os, 8.5)" completed '"failure"'),$(job "server ($os, 8.4)")") checks 1 "a failed job stops the checks" \
-  "✗ CI's server ($os, 8.5) job on $short has not passed (completed/failure)"
-GH_RUN=$(run_json "$(job check in_progress null),$(job "server ($os, 8.5)"),$(job "server ($os, 8.4)")") checks 1 "a job still running stops the checks" \
+GH_RUN=$(run_json "$(job check),$(job "server ($os, mariadb-server)" completed '"failure"'),$(job "server ($os, mysql-server)"),$(job "server ($os, postgresql)")") checks 1 "a failed job stops the checks" \
+  "✗ CI's server ($os, mariadb-server) job on $short has not passed (completed/failure)"
+GH_RUN=$(run_json "$(job check in_progress null),$(job "server ($os, mariadb-server)"),$(job "server ($os, mysql-server)"),$(job "server ($os, postgresql)")") checks 1 "a job still running stops the checks" \
   "✗ CI's check job on $short has not passed (in_progress/null)"
 GH_RUN=$(run_json "$all,$(job check)") checks 1 "a job there twice stops the checks" \
   "✗ CI's check job on $short has not passed (completed/success,completed/success)"

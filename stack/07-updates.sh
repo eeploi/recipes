@@ -1,14 +1,17 @@
-# 7. Security updates only (and sury.org's PHP), services restarted after one, SCTP, RDS and TIPC
+# 7. Security updates only (and each project's own source), services restarted after one, SCTP, RDS and TIPC
 # blocked, no ICMP redirects, martians logged, BBR, no restart by Ctrl+Alt+Del, two login notices gone
 STEP='7. Updates and kernel hardening'
 # apt.conf lists add up: #clear empties Ubuntu's list of origins (50unattended-upgrades, which has the
 # release pocket in it too) and any origin pattern, so security updates only is what is set: Ubuntu's
 # security pocket and Ubuntu Pro's two security pockets (ESM), which do nothing on a server without
 # Pro and bring universe's security fixes on one with it.
-# D-6: a PHP from packages.sury.org (another PHP than Ubuntu's, step 1) gets its updates
-# too: a deliberate exception to security updates only. sury.org has no security channel of its
-# own, and PHP's security fixes only come as point releases. A server with Ubuntu's PHP doesn't get
-# it.
+# D-6: each project's own source step 1 adds gets every update too (D-35: within the major its
+# channel, package name or pin holds): a deliberate exception to security updates only. None of
+# them has a security channel of its own, and their security fixes come as point releases. Each by
+# its Release file's origin and suite (MySQL's has no suite), and only where its source is there: a
+# server built earlier gets only the ones it has.
+origin() { [ ! -f "/etc/apt/sources.list.d/$1.sources" ] || printf 'Unattended-Upgrade::Allowed-Origins { "%s"; };\n' "$2"; }
+# shellcheck disable=SC2016 # the ${} is apt's
 {
   cat <<'APT'
 #clear Unattended-Upgrade::Allowed-Origins;
@@ -20,11 +23,13 @@ Unattended-Upgrade::Allowed-Origins {
 };
 Unattended-Upgrade::Automatic-Reboot "false";
 APT
-  if [ -f /etc/apt/sources.list.d/sury-php.sources ]; then
-    cat <<'APT'
-Unattended-Upgrade::Allowed-Origins { "deb.sury.org:${distro_codename}"; };
-APT
-  fi
+  origin sury-php 'deb.sury.org:${distro_codename}'
+  origin nginx 'nginx:stable'
+  origin nodesource '. nodistro:nodistro'
+  origin redis 'packages.redis.io:${distro_codename}'
+  origin mariadb 'MariaDB:${distro_codename}'
+  origin mysql 'MySQL:'
+  origin pgdg 'apt.postgresql.org:${distro_codename}-pgdg'
 } > /etc/apt/apt.conf.d/52eeploi-unattended
 # A package update keeps a config file eeploi changed (www.conf, for one) and takes the package's new
 # one where nobody changed it. Without this, unattended-upgrades holds such a package back, its

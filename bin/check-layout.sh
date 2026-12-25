@@ -9,7 +9,7 @@
 # has a list of probes, whose probes are named, listed and in PROBES.md as below. Every step but the
 # final report has one of the six groups its step report names, in order (first-boot/start.sh). Every D-n a
 # comment names is an entry in DECISIONS.md, numbered in order. Step 1 and its check pin the same
-# Composer and npm.
+# Composer and the same sources, and step 7 and its check allow the same origins, one for each source.
 set -uo pipefail
 export LC_ALL=C # the path rule below matches ASCII only, as the helper's
 cd "$(dirname "$0")/.." || exit 1
@@ -225,8 +225,10 @@ while IFS=: read -r file line text; do
 done < <(grep -rnE --include='*.sh' --include=release --include='*.yml' --include=markers --include=steps --include=probes \
   --exclude-dir=.git --exclude-dir=dist '#.*D-[0-9]+:' . || true)
 
-# Step 1 and its check pin the same Composer (one SHA-256 of 64 hex digits) and the same npm (one
-# NPM_VERSION of N.N.N), each the same in both.
+# Step 1 and its check pin the same Composer (one SHA-256 of 64 hex digits). D-35: for each source
+# step 1 adds (apt_source NAME URI SUITE COMPONENT), its check has pinned_source NAME with the
+# SHA-256 of NAME's key block in step 1, the same URI and the same component, and no other source.
+sources=''
 for os in "${oses[@]}"; do
   step=$os/01-packages.sh
   [ -f "$step" ] || continue
@@ -237,13 +239,26 @@ for os in "${oses[@]}"; do
   elif ! grep -qF "sha256sum < /usr/local/bin/composer)\" = '$pin  -'" "$check"; then
     bad "$check" "does not check the Composer SHA-256 step 1 pins ($pin)"
   fi
-  pin=$(sed -n 's/^NPM_VERSION=//p' "$step")
-  if ! [[ $pin =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
-    bad "$step" "has no one NPM_VERSION of N.N.N"
-  elif ! grep -qF "package.json | head -n 1)\" = '$pin' ]" "$check"; then
-    bad "$check" "does not check the npm version step 1 pins ($pin)"
-  fi
+  added=$(awk '$1 == "apt_source" && NF == 5 { print $2, $3, $5 }' "$step")
+  [ "$(awk '$1 == "pinned_source" && NF == 6 { print $2 }' "$check" | sort)" = "$(cut -d' ' -f1 <<< "$added" | sort)" ] ||
+    bad "$check" "its pinned_source names are not the sources step 1 adds"
+  while read -r name uri component; do
+    [ -n "$name" ] || continue
+    sources+=" $name"
+    key=$(awk -v start="cat > /etc/apt/keyrings/$name.asc <<'KEY'" '$0 == "KEY" { k = 0 } k { print } $1 " " $2 " " $3 " " $4 == start { k = 1 }' "$step")
+    if [ -z "$key" ]; then bad "$step" "has no key block for the $name source"; continue; fi
+    sha=$(sha256sum <<< "$key" | cut -d' ' -f1)
+    awk -v n="$name" -v s="$sha" -v u="$uri" -v c="$component" \
+      '$1 == "pinned_source" && $2 == n && $3 == s && $4 == u && $6 == c { found = 1 } END { exit !found }' "$check" ||
+      bad "$check" "does not pin the $name source as step 1 adds it (key SHA-256 $sha, $uri, $component)"
+  done <<< "$added"
 done
+# D-6: step 7 and its check allow the same origins, one for each source a step 1 adds.
+origins=$(sed -nE "s/^ *origin ([a-z0-9-]+ '[^']*')$/\1/p" stack/07-updates.sh)
+[ "$origins" = "$(sed -nE "s/^ *origin ([a-z0-9-]+ '[^']*')$/\1/p" stack/07-updates.check.sh)" ] ||
+  bad stack/07-updates.check.sh "its origins are not step 7's"
+[ "$(cut -d' ' -f1 <<< "$origins" | sort -u)" = "$(tr ' ' '\n' <<< "$sources" | grep . | sort -u)" ] ||
+  bad stack/07-updates.sh "its origins are not one for each source step 1 adds"
 
 # CI tests each OS folder in its own entry of the matrix in .github/workflows/ci.yml: one line
 # "- os: NAME" for each OS folder, and none for another, so a second OS folder is never left untested.

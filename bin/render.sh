@@ -15,11 +15,12 @@
 # - --checks: the values, then the check of each step, each on its own, as one script.
 # - --check FILE: as --checks, with only that step's check.
 # A {name} alone on a line stands for lines eeploi renders itself and is left out (an empty line).
-# The example values: deploy, port 10022, PHP 8.4 (RENDER_PHP sets another; 26.04's own, 8.5, makes
-# step 1 add no other source), provider example, release 99.0.0, an example admin user (owner) with
-# a throwaway key and the SHA-512 hash of "password", documentation addresses for eeploi's own and
-# Cloudflare's. RENDER_REPORT_URL sets the report URL, RENDER_TRUSTED_IPS eeploi's addresses (step
-# 6's own tests try others) and RENDER_ADMIN=none leaves out the admin user, all for CI. {version}
+# The example values: deploy, port 10022, PHP 8.5 (RENDER_PHP sets another), MariaDB
+# (RENDER_DATABASE sets another, as first-boot.conf names it, or none), provider example, release
+# 99.0.0, an example admin user (owner) with a throwaway key and the SHA-512 hash of "password",
+# documentation addresses for eeploi's own and Cloudflare's. RENDER_REPORT_URL sets the report URL,
+# RENDER_TRUSTED_IPS eeploi's addresses (step 6's own tests try others) and RENDER_ADMIN=none leaves
+# out the admin user, all for CI. {version}
 # is the OS folder's VERSION_ID, as the helper fills it from os-release.
 # The user data gets the first boot's values as eeploi gives them: the whole first-boot.conf as one
 # base64 string ({values}).
@@ -36,8 +37,10 @@ step=${2:-}
 case "$mode" in --release-step | --step | --check) [ -f "$step" ] || { echo "$mode needs a step file" >&2; exit 2; } ;; esac
 
 left=0
-php=${RENDER_PHP:-8.4}
+php=${RENDER_PHP:-8.5}
 [[ $php =~ ^[0-9]\.[0-9]$ ]] || { echo "RENDER_PHP is no PHP version: $php" >&2; exit 2; }
+database=${RENDER_DATABASE-mariadb-server}
+[[ $database =~ ^(mariadb-server|mysql-server|postgresql)?$ ]] || { echo "RENDER_DATABASE is no database first-boot.conf takes: $database" >&2; exit 2; }
 
 report_url=${RENDER_REPORT_URL:-https://eeploi.example/report}
 trusted_ips=${RENDER_TRUSTED_IPS-203.0.113.10 2001:db8::10/128}
@@ -52,7 +55,7 @@ admin_hash='$6$exampleexample$Ox2TRf0.q3KVDMIFVBE4dniCf5I4OV7qOoQtxlUuWEQJD/CxHj
 # The first boot's values file, as eeploi writes it: one KEY=value a line.
 first_boot_conf() {
   printf 'REPORT_URL=%s\nRECIPES_VERSION=99.0.0\nPROVIDER=example\nDEPLOY_USER=deploy\nSSH_PORT=10022\nPHP=%s\n' "$report_url" "$php"
-  printf 'DEPLOY_KEY=%s\nTRUSTED_IPS=%s\nRANGES=%s\nDATABASE=mariadb-server\n' "$deploy_key" "$trusted_ips" "$ranges"
+  printf 'DEPLOY_KEY=%s\nTRUSTED_IPS=%s\nRANGES=%s\nDATABASE=%s\n' "$deploy_key" "$trusted_ips" "$ranges" "$database"
   printf 'ADMIN_USER=%s\nADMIN_KEY=%s\nADMIN_HASH=%s\n' "$admin_user" "$admin_key" "$admin_hash"
 }
 values_b64=$(first_boot_conf | base64 | tr -d '\n')

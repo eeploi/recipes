@@ -59,6 +59,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** PHP 8.5 comes from Ubuntu's archive. Another version (8.3, 8.4 on Ubuntu 26.04) comes from packages.sury.org/php, a fixed source with its signing key pinned. The Launchpad PPA goes.
 - **Why:** the PPA has no builds for 26.04, and its rsa1024 key is refused by apt there. sury.org is the same maintainer's archive.
 - **Where:** `ubuntu-26.04/01-packages.sh`
+- **Replaced by:** D-35 (2026-12-25, #119): every PHP comes from packages.sury.org, 8.5 too.
 
 ## D-6: Security updates only, and every update of a sury.org PHP
 
@@ -67,6 +68,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** unattended-upgrades takes Ubuntu's and Ubuntu Pro's security pockets only. A PHP from packages.sury.org gets all its updates.
 - **Why:** sury.org has no security channel, and PHP's security fixes come only as point releases.
 - **Where:** `stack/07-updates.sh`
+- **Changed on 2026-12-25 (#119):** every project's own source step 1 adds (D-35) gets all its updates, within the major its channel, package name or pin holds, each only where its source is there. None of them has a security channel. Was: a PHP from packages.sury.org only.
 
 ## D-7: CI builds PHP 8.5 and 8.4
 
@@ -75,6 +77,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** the `server` job builds two servers: 8.5 (Ubuntu's PHP) and 8.4 (sury.org). 8.3 isn't built.
 - **Why:** 8.3 and 8.4 take the same path, source and key, so 8.4 stands for both.
 - **Where:** `.github/workflows/ci.yml`
+- **Changed on 2026-12-25 (#119):** every PHP takes the same path (D-35), so the `server` job builds 8.5 from packages.sury.org only, standing for 8.3 and 8.4. It builds one server per database instead (`mariadb-server`, `mysql-server`, `postgresql`), so each database's source and key are tested; nginx, PHP, Node.js and Redis come from their sources in each.
 
 ## D-8: Lynis and ssh-audit report, never gate
 
@@ -239,6 +242,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 - **What:** step 8 changes one line of Ubuntu's `/etc/nginx/nginx.conf`, a dpkg conffile: `server_tokens` becomes `off`, or the line comes in at the top of `http {}`. With `--force-confold` (step 7), an nginx update keeps that `nginx.conf` and leaves Ubuntu's new one next to it as `nginx.conf.dpkg-dist`, so a change Ubuntu makes to it is not taken. The same holds for every conffile a step changes. The nginx probe says whether `nginx.conf.dpkg-dist` is there.
 - **Why:** Ubuntu's `nginx.conf` sets `server_tokens build` in `http {}`, and nginx refuses a second `server_tokens` there, so a file of eeploi's own in `conf.d` can't turn it off.
 - **Where:** `stack/08-nginx.sh`, `stack/08-nginx.check.sh`, `stack/08-nginx.probe.sh`
+- **Changed on 2026-12-25 (#119):** step 8 writes the whole `nginx.conf`, eeploi's own, the same over nginx.org's (D-35) and over Ubuntu's on a server built earlier: workers as `www-data`, `conf.d` and `sites-enabled` read, `server_tokens off`. nginx.org's runs its workers as `nginx` and reads `conf.d` only. An nginx update still keeps it, and leaves the package's new one as `nginx.conf.dpkg-dist`.
 
 
 ## D-28: A new server installs every update offered, then reboots once
@@ -296,7 +300,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - **Values:** the user data holds no value as shell code. eeploi gives the whole `first-boot.conf` as one base64 string in single quotes, decoded into the file before anything reads it; only the helper's download is rendered besides. `first-boot/start.sh` reads the file line by line with one rule a key (every key required, each once, no other line, no CR or NUL), and a file that breaks one stops the first boot and is deleted. The user data and the steps read the values from there: `REPORT_URL`, `RECIPES_VERSION`, `PROVIDER`, `DEPLOY_USER`, `SSH_PORT`, `PHP`, `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`, `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH`. A new value is one line in the file and one rule. The steps of the release hold no `{name}` but the helper's five. Changed on 2026-12-06 (Mark, a security fix in the same pull request; was: the values in a quoted here-document, and five of them rendered into shell code, where a newline in a value could run code as root).
   - **After the call:** the user data deletes the file whatever the outcome; a failure before deletes it too.
   - **Failure reports:** a step that fails reports itself. The user data reports what fails outside a step. A marker in `/run` keeps it to one report a server.
-  - **Fixed in the files:** the npm pin and the PHP source's codename; the PHP source is part of step 1 for any PHP but Ubuntu's own.
+  - **Fixed in the files:** the npm pin and the PHP source's codename; the PHP source is part of step 1 for any PHP but Ubuntu's own. Changed on 2026-12-25 (#119, D-35): every source's codename; every source is part of step 1, the database's for the `DATABASE` named only; no npm pin.
   - **`generic`:** a release for a server eeploi didn't create, the same without step 0's clean baseline.
   - **Gone:** the script run by hand.
 - **Why:** the user data had nearly reached a provider's 32 KiB limit, and grew with each step. Now its size doesn't depend on the number of steps. Changed on 2026-12-14: one list line per step in the user data, about 25 bytes (was: the user data's size doesn't depend on the number of steps; D-34). Every line that runs as root comes from a signed release, as updates already do. A first boot and an update run the same files in the same way.
@@ -326,3 +330,18 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - The `helper` report goes out before the user data installs curl (`0. Helper`): on an image without curl it is lost.
   - A step whose `STEP` changes needs a matching line in the list. `bin/check-layout.sh` fails otherwise.
 - **Where:** `first-boot/start.sh`, `bin/check-layout.sh`
+
+## D-35: nginx and what a site's code uses come from each project's own source
+
+- **Kind:** decision
+- **Decided:** 2026-12-25, #119
+- **What:** step 1 adds each project's own apt source as a fixed `.sources` file, read with that project's signing key only (`Signed-By`), the key pinned byte for byte in the step: nginx from nginx.org (stable branch, 1.30), PHP from packages.sury.org (8.5; 8.3 or 8.4 when chosen), Node.js from NodeSource (24), Redis from packages.redis.io (8), and the database `DATABASE` names, that one only: MariaDB from mariadb.org (12.3), MySQL from repo.mysql.com (9.7 LTS), PostgreSQL from apt.postgresql.org (18). One major version a release; point releases install themselves (D-6). Each is held to its major by what its source offers: the major's channel (NodeSource's `node_24.x`, MySQL's `mysql-9.7-lts`, MariaDB's `12.3`), the package name (`php8.5-*`, `postgresql-18`), or an apt pin at priority 990 where one name holds more than one major (nginx at `1.30.*`, Redis at `6:8.*`). npm is the one Node.js brings. The server's own tools (Supervisor, fail2ban, ufw, git, curl and the like) stay with Ubuntu. An update that fails with a sync error (a wrong size or hash) is tried again every 60 seconds for ten minutes, for every source; there is no fallback to Ubuntu's package. Step 8 writes the whole `nginx.conf` (D-27), and nginx.org's default site goes. Each April's new nginx stable branch is a release.
+- **Why:** the same versions on every OS a release supports, chosen by eeploi and not by an Ubuntu release, with a new major when eeploi takes it.
+- **Accepted:**
+  - Each key's expiry. MySQL's (`BCA43417C3B485DD128EC6D4B7B3B788A8D3785C`) expires on 2027-10-23 and sury.org's on 2028-02-04 (D-12). nginx.org's (`8540A6F18833A80E9C1653A42FD21310B49F6B46`), NodeSource's (`6F71F525282841EEDAF851B42F59B5F99B1BE0B4`), packages.redis.io's (`7D18B3118601AE8E7164060C1DAFBC586C45B649`), mariadb.org's (`177F4010FE56CA3336300305F1656F24C74CD1D8`) and apt.postgresql.org's (`B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8`) don't expire. A renewed or rotated key needs a new pin, in a new release.
+  - Each source can also give packages eeploi doesn't take from it, and apt takes the higher version, at install and in unattended-upgrades: packages.sury.org's libraries PHP uses (PCRE and GD among them), apt.postgresql.org's `libpq5`, mariadb.org's `mysql-common`. No source is pinned below Ubuntu's archive; the package names hold PHP's and PostgreSQL's major.
+  - MySQL's own source builds for amd64 only: step 1 stops at once for MySQL on another CPU.
+  - mariadb.org's source sends apt on to a mirror; the pinned key decides what apt takes from it.
+  - MySQL's own server listens on every address: step 1 writes `/etc/mysql/mysql.conf.d/eeploi.cnf` with `bind-address` and `mysqlx-bind-address` at `127.0.0.1` before it installs MySQL.
+  - New servers only: a server built earlier keeps Ubuntu's packages, and its check of step 1 fails (D-10).
+- **Where:** `ubuntu-26.04/01-packages.sh`, `ubuntu-26.04/01-packages.check.sh`, `stack/07-updates.sh`, `stack/08-nginx.sh`
