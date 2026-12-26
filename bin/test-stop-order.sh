@@ -78,8 +78,11 @@ systemctl stop eeploi-cron-wait.service
 [ $((SECONDS - start)) -lt 5 ] || { echo "a stop of the wait while cron runs took $((SECONDS - start)) s"; exit 1; }
 fails "the wait stopped" "eeploi-cron-wait.service: ActiveState inactive, not active"
 
+# The stand-in runs, so systemd keeps it loaded as loads leaves it: a unit not loaded is read anew
+# from disk.
 printf '%s\n' '[Service]' 'ExecStart=/bin/sleep infinity' > "$fpm_unit"
 systemctl daemon-reload
+systemctl start php8.4-fpm.service
 fails "a PHP-FPM without its drop-in" "$fpm_unit.d/eeploi.conf: not the file step 10 writes"
 loads "$fpm_unit.d/eeploi.conf" '/^Before=/d'
 fails "PHP-FPM's drop-in loaded without Before=" "php8.4-fpm.service: not before supervisor.service"
@@ -92,6 +95,7 @@ loads "$web" '/^After=/d'
 fails "nginx's drop-in loaded without After=" "nginx.service: not after mariadb.service"
 loads "$fpm_unit.d/eeploi.conf" '/^After=/d'
 fails "PHP-FPM's drop-in loaded without After=" "php8.4-fpm.service: not after mariadb.service"
+systemctl stop php8.4-fpm.service
 rm -r /etc/systemd/system/mariadb.service "$fpm_unit" "$fpm_unit.d"
 systemctl daemon-reload
 for unit in postgresql.service mysql.service mariadb.service; do
