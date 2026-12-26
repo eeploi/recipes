@@ -9,7 +9,7 @@ export HOME=/root COMPOSER_HOME=/root/.config/composer
 # other line; no CR or NUL anywhere. A new value is one line here and one in the file.
 FIRST_BOOT_CONF=/etc/eeploi/first-boot.conf
 IFS= read -r -d '' FIRST_BOOT_RULES <<'RULES' || true
-REPORT_URL ^https?://[!-~]+$
+REPORT_URL ^(none|https?://[!-~]+)$
 RECIPES_VERSION ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,5})$
 PROVIDER ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$
 DEPLOY_USER ^[a-z][a-z0-9_-]{1,31}$
@@ -58,12 +58,15 @@ first_boot_values || exit 1
 # refuses it (a 3xx, or any other 4xx than 408 and 429: the link has expired or was used), and stops
 # 30 minutes after the user data wrote the values, about when eeploi's own window ends. Each try
 # prints its number and HTTP code, never the URL.
+# D-33: REPORT_URL none, written on purpose (a server for a test), sends no report at all: no
+# failure report, no step reports, no host keys.
 REPORT_EVERY=30
 REPORT_FOR=1800
 REPORT_FROM=$(stat -c %Y "$FIRST_BOOT_CONF")
 REPORTED=/run/eeploi-first-boot-reported
 report() {
   local try=0 headers code rc
+  [ "$REPORT_URL" != none ] || { echo 'No report: REPORT_URL is none'; return 0; }
   while :; do
     try=$((try + 1))
     # The code is that of the last status line in the headers, none without an answer. Its first
@@ -111,7 +114,7 @@ web-server 10. Start everything
 GROUPS
 step_report() {
   local group name
-  case "$REPORT_URL" in *[?#]*) return 0 ;; esac
+  case "$REPORT_URL" in none | *[?#]*) return 0 ;; esac
   while read -r group name; do [ "$name" != "$STEP" ] || break; done <<< "$STEP_GROUPS"
   [ -n "$group" ] && [ "$name" = "$STEP" ] || return 0
   ! grep -qsxF "$group" "$STEP_REPORTED" || return 0

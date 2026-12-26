@@ -1260,16 +1260,18 @@ jobs:
         target: *targets
         # D-7: one PHP, 8.5, stands for every sury.org PHP. Each database as first-boot.conf names
         # it, the same as CI_SERVER_DATABASES in bin/release, with its source in step 1, its server
-        # package and its source's site.
+        # package and its source's site. PostgreSQL's first boot has REPORT_URL none (D-33), the
+        # others report to a fake eeploi.
         database: [mariadb-server, mysql-server, postgresql]
         include:
-          - { database: mariadb-server, db_source: mariadb, db_package: mariadb-server, db_site: deb.mariadb.org }
-          - { database: mysql-server, db_source: mysql, db_package: mysql-server, db_site: repo.mysql.com }
-          - { database: postgresql, db_source: pgdg, db_package: postgresql-18, db_site: apt.postgresql.org }
+          - { database: mariadb-server, db_source: mariadb, db_package: mariadb-server, db_site: deb.mariadb.org, report_url: 'http://127.0.0.1:8099/report' }
+          - { database: mysql-server, db_source: mysql, db_package: mysql-server, db_site: repo.mysql.com, report_url: 'http://127.0.0.1:8099/report' }
+          - { database: postgresql, db_source: pgdg, db_package: postgresql-18, db_site: apt.postgresql.org, report_url: none }
     env:
       GH_TOKEN: ${{ github.token }}
       RENDER_PHP: '8.5'
       RENDER_DATABASE: ${{ matrix.database }}
+      RENDER_REPORT_URL: ${{ matrix.report_url }}
       DB_SOURCE: ${{ matrix.db_source }}
       DB_PACKAGE: ${{ matrix.db_package }}
       DB_SITE: ${{ matrix.db_site }}
@@ -1329,11 +1331,13 @@ jobs:
       # helper where the user data's download leaves it, as {helper_download} is eeploi's to render.
       # The release built above, served over HTTPS on localhost with a certificate the server trusts.
       # Then the user data as eeploi renders it, with the matrix's database, without an admin user
-      # (bin/test-admin-user.sh makes its own) and reporting to a fake eeploi. Its call to the
-      # helper's first-boot downloads that release, checks its signature and every file, runs every
-      # step, then every check, and ends "result ok", with the helper's state of the release. The
-      # first boot sends the six step reports, each once (their arrival order isn't promised), to a
-      # fake eeploi that never answers them, then one report, the host keys, and no failure; first-boot.conf is gone, the
+      # (bin/test-admin-user.sh makes its own) and reporting to a fake eeploi, or with REPORT_URL
+      # none. Its call to the helper's first-boot downloads that release, checks its signature and
+      # every file, runs every step, then every check, and ends "result ok", with the helper's state
+      # of the release. The first boot sends the six step reports, each once (their arrival order
+      # isn't promised), to a fake eeploi that never answers them, then one report, the host keys,
+      # and no failure; with REPORT_URL none, the fake eeploi gets nothing, no group is marked sent,
+      # no report is tried and the user data says so. Either way first-boot.conf is gone, the
       # image's user too, and after the first boot's updates no update waits. What apt would autoremove
       # before it is kept for the job below. Then eeploi's swap check fails with
       # the swap off and with another swappiness, and the step puts both right.
@@ -1354,7 +1358,7 @@ jobs:
           # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
           # the container's overlay.
           touch "$RUNNER_TEMP/eeploi-swap"
-          docker run -d --name server -e RENDER_PHP -e RENDER_DATABASE -e DB_SOURCE -e DB_PACKAGE -e DB_SITE -e RECIPES_OS --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+          docker run -d --name server -e RENDER_PHP -e RENDER_DATABASE -e RENDER_REPORT_URL -e DB_SOURCE -e DB_PACKAGE -e DB_SITE -e RECIPES_OS --privileged -v "$RUNNER_TEMP/eeploi-swap:/eeploi-swap" --cgroupns=private --tmpfs /run --tmpfs /run/lock \
             -v "$PWD:/recipes:ro" -v "$RUNNER_TEMP/helper/ci:/helper:ro" -v "$RUNNER_TEMP/www:/www:ro" \
             -v /lib/modules:/lib/modules:ro -w /recipes server
           timeout 120 bash -c 'until docker exec server systemctl is-system-running 2>/dev/null | grep -qE "^(running|degraded)$"; do sleep 2; done'
@@ -1399,7 +1403,7 @@ jobs:
                   self.send_header(\"Content-Length\", \"0\")
                   self.end_headers()
           http.server.ThreadingHTTPServer((\"127.0.0.1\", 8099), Handler).serve_forever()"
-            RENDER_ADMIN=none RENDER_REPORT_URL=http://127.0.0.1:8099/report bin/render.sh --bootstrap > /root/user-data.sh
+            RENDER_ADMIN=none bin/render.sh --bootstrap > /root/user-data.sh
             systemctl is-active apport.service
             grep "^|/usr/share/apport/" /proc/sys/kernel/core_pattern
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-before
@@ -1419,11 +1423,18 @@ jobs:
             grep -qx "result ok" /root/user-data.log
             if grep -E "^step (failed|skipped) |^check failed " /root/user-data.log; then echo "a step or check failed"; exit 1; fi
             grep -qx "release 99.0.0" /var/lib/eeploi/recipes/state
-            cat /root/requests /root/reports
-            diff <(printf "/report/steps/%s\n" helper packages users ssh-firewall updates web-server | sort) <(head -n 6 /root/requests | sort)
-            [ "$(tail -n +7 /root/requests)" = /report ]
-            [ "$(grep -c . /root/reports)" = 1 ]
-            grep -qE "^host_keys=(ssh|ecdsa)-" /root/reports
+            if [ "$RENDER_REPORT_URL" = none ]; then
+              if [ -e /root/requests ] || [ -e /run/eeploi-first-boot-steps ] || grep "^Report: try " /root/user-data.log; then
+                echo "REPORT_URL none, yet a report was tried"; cat /root/requests || true; exit 1
+              fi
+              [ "$(grep -cx "No report: REPORT_URL is none" /root/user-data.log)" = 1 ]
+            else
+              cat /root/requests /root/reports
+              diff <(printf "/report/steps/%s\n" helper packages users ssh-firewall updates web-server | sort) <(head -n 6 /root/requests | sort)
+              [ "$(tail -n +7 /root/requests)" = /report ]
+              [ "$(grep -c . /root/reports)" = 1 ]
+              grep -qE "^host_keys=(ssh|ecdsa)-" /root/reports
+            fi
             if [ -e /etc/eeploi/first-boot.conf ]; then echo "first-boot.conf is still there"; exit 1; fi
             if getent passwd imageuser; then echo "the image user is there"; exit 1; fi
             [ -z "$(getent group sudo | cut -d: -f4)" ]

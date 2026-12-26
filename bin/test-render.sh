@@ -3,8 +3,8 @@
 # helper's download installs packages). For CI only. HELPER_TAG names a helper release and
 # HELPER_SHA256 is its eeploi-helper's SHA-256.
 # - Without them, the user data has the example values and an empty line for {helper_download}.
-# - With them, first-boot.conf holds the release, the provider and the admin key given and is the
-#   same otherwise, and the helper's download stands in place of {helper_download}: the rest of the
+# - With them, first-boot.conf holds the release, the provider, the admin key and hash given and
+#   REPORT_URL none, and is the same otherwise, and the helper's download stands in place of {helper_download}: the rest of the
 #   user data is the same.
 # - A value the server would refuse is refused, with why, and nothing is printed.
 # - The helper's download, as the user data runs it, checks the release's signature and SHA-256 and
@@ -19,6 +19,8 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "render: $1" >&2; exit 1; }
 version=${HELPER_TAG#v}
 key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDp1CKIE8luLYn/5R4lQII7qP3c1ttbs6g4kbDoVN5G2 tester@laptop.example'
+# shellcheck disable=SC2016 # a crypt hash, not an expansion
+hash='$6$abcdefgh$3rj1vTLX64btReFsM4MQ22otcD40l7vbtw7qCyr0dxc4kxNmgx53xVM8gWiLYbCqTHTbXFaVFU7ZT28pnvdyu0'
 # conf FILE: the first-boot.conf the user data in FILE writes.
 conf() { sed -n "s/.*printf '%s' '\([A-Za-z0-9+\/=]*\)'.*/\1/p" "$1" | base64 -d; }
 # values FILE: the user data in FILE with its values string left out.
@@ -33,8 +35,9 @@ first=$(($(grep -nx "STEP='0. Helper'" "$tmp/example" | cut -d: -f1) + 1))
 [ -z "$(sed -n "${first}p" "$tmp/example")" ] || fail '{helper_download} is not an empty line without RENDER_HELPER_VERSION'
 
 RENDER_RECIPES_VERSION=0.20.0 RENDER_PROVIDER=hetzner RENDER_HELPER_VERSION=$version RENDER_HELPER_SHA256=$HELPER_SHA256 \
-  RENDER_ADMIN_KEY=$key bin/render.sh --bootstrap > "$tmp/real"
-diff <(sed -e 's/^RECIPES_VERSION=.*/RECIPES_VERSION=0.20.0/' -e 's/^PROVIDER=.*/PROVIDER=hetzner/' -e "s|^ADMIN_KEY=.*|ADMIN_KEY=$key|" "$tmp/example.conf") \
+  RENDER_ADMIN_KEY=$key RENDER_ADMIN_HASH=$hash RENDER_REPORT_URL=none bin/render.sh --bootstrap > "$tmp/real"
+diff <(sed -e 's/^RECIPES_VERSION=.*/RECIPES_VERSION=0.20.0/' -e 's/^PROVIDER=.*/PROVIDER=hetzner/' -e "s|^ADMIN_KEY=.*|ADMIN_KEY=$key|" \
+  -e "s|^ADMIN_HASH=.*|ADMIN_HASH=$hash|" -e 's|^REPORT_URL=.*|REPORT_URL=none|' "$tmp/example.conf") \
   <(conf "$tmp/real") || fail "first-boot.conf is not the example's with the values given"
 last=$((first + $(wc -l < "$tmp/real") - $(wc -l < "$tmp/example")))
 sed -n "${first},${last}p" "$tmp/real" > "$tmp/download"
@@ -63,6 +66,9 @@ refused "RENDER_HELPER_SHA256 is no SHA-256 (64 lowercase hex): ${HELPER_SHA256:
 refused 'RENDER_ADMIN_KEY is no public key line without options' RENDER_ADMIN_KEY="no-pty $key"
 refused 'RENDER_ADMIN_KEY is no public key line without options' RENDER_ADMIN_KEY="$key"$'\n'"$key"
 refused 'RENDER_ADMIN_KEY with RENDER_ADMIN=none' RENDER_ADMIN=none RENDER_ADMIN_KEY="$key"
+refused 'RENDER_ADMIN_HASH is no SHA-512 or yescrypt hash' RENDER_ADMIN_HASH=password
+refused 'RENDER_ADMIN_HASH is no SHA-512 or yescrypt hash' RENDER_ADMIN_HASH="${hash}x"
+refused 'RENDER_ADMIN_HASH with RENDER_ADMIN=none' RENDER_ADMIN=none RENDER_ADMIN_HASH="$hash"
 
 # The download, as the user data runs it.
 bash -euo pipefail "$tmp/download" || fail "helper $version's download failed"

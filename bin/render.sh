@@ -23,8 +23,9 @@
 # try others) and RENDER_ADMIN=none leaves out the admin user, all for CI.
 # For a real server's test, each of these sets one more: RENDER_RECIPES_VERSION the release the
 # helper runs, RENDER_PROVIDER the provider (one of providers), RENDER_HELPER_VERSION with
-# RENDER_HELPER_SHA256 the helper's download as eeploi renders it, and RENDER_ADMIN_KEY the admin
-# user's key. Without them, the output is as before.
+# RENDER_HELPER_SHA256 the helper's download as eeploi renders it, RENDER_ADMIN_KEY the admin
+# user's key and RENDER_ADMIN_HASH its password hash; and RENDER_REPORT_URL=none, no report at
+# all. Without them, the output is as before.
 # {version} is the OS folder's VERSION_ID, as the helper fills it from os-release.
 # The user data gets the first boot's values as eeploi gives them: the whole first-boot.conf as one
 # base64 string ({values}).
@@ -90,6 +91,17 @@ if [ -n "${RENDER_ADMIN_KEY:-}" ]; then
   rule=$(server_rule first-boot/04-admin-user.sh 's/^ *\[\[ \$admin_key =~ \(.*\) \]\] || admin_fail .*/\1/p') || exit 2
   matches "$RENDER_ADMIN_KEY" "$rule" || { echo 'RENDER_ADMIN_KEY is no public key line without options' >&2; exit 2; }
   admin_key=$RENDER_ADMIN_KEY
+fi
+if [ -n "${RENDER_ADMIN_HASH:-}" ]; then
+  [ "${RENDER_ADMIN:-}" != none ] || { echo 'RENDER_ADMIN_HASH with RENDER_ADMIN=none' >&2; exit 2; }
+  # Step 4's own: a SHA-512 or a yescrypt crypt hash.
+  # shellcheck disable=SC2016 # the $ is in a sed script
+  sha512=$(server_rule first-boot/04-admin-user.sh 's/^ *\[\[ \$admin_hash =~ \(.*\) \]\] \\$/\1/p') || exit 2
+  # shellcheck disable=SC2016 # the $ is in a sed script
+  yescrypt=$(server_rule first-boot/04-admin-user.sh 's/^ *|| \[\[ \$admin_hash =~ \(.*\) \]\] \\$/\1/p') || exit 2
+  matches "$RENDER_ADMIN_HASH" "$sha512" || matches "$RENDER_ADMIN_HASH" "$yescrypt" \
+    || { echo 'RENDER_ADMIN_HASH is no SHA-512 or yescrypt hash' >&2; exit 2; }
+  admin_hash=$RENDER_ADMIN_HASH
 fi
 helper_version=${RENDER_HELPER_VERSION:-}
 helper_sha256=${RENDER_HELPER_SHA256:-}

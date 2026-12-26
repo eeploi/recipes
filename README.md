@@ -64,7 +64,7 @@ Each step but step 11 also belongs to one of six groups, in this order: `helper`
 | 10 | `stack/10-stop-order.sh` | At a shutdown, running work finishes first and the site stops last, the reverse of the boot order (D-37): cron stops first, so no new task starts; `eeploi-cron-wait.service` (`/etc/systemd/system/eeploi-cron-wait.service`, enabled and started, after Supervisor and each database's unit) waits up to 5 minutes for the tasks cron left running (what is left in cron's control group), while Supervisor and the site still run; then Supervisor, its programs up to 5 minutes (`TimeoutStopSec=300`); then nginx and each PHP-FPM installed (a drop-in each, `/etc/systemd/system/<unit>.d/eeploi.conf`: `Before=supervisor.service eeploi-cron-wait.service` and `After=` each database's unit); then each site's Redis and the database. At boot the other way round, cron last. An idle server waits for nothing. Supervisor's drop-in (`/etc/systemd/system/supervisor.service.d/eeploi.conf`, D-36): at its stop timeout, or as soon as supervisord has exited, the kill reaches every process left in the unit, not supervisord alone (`KillMode=mixed`), so a reboot doesn't wait 90 s more for a program that outlived it; and Supervisor starts after the database's unit and stops before it (`After=postgresql.service mysql.service mariadb.service`; one not installed is ignored) |
 | 10 | `stack/10-restart.sh` | When nginx or the database fails (its main process dies, or the OOM killer kills one of its processes and systemd stops the unit), systemd starts it again 5 s later (`Restart=on-failure`, `RestartSec=5s`): a drop-in `eeploi-restart.conf` for each of `nginx.service`, `postgresql@.service` (each cluster), `mysql.service` and `mariadb.service` installed under its own name |
 | 10 | `stack/10-start.sh` | Starts the services, checks SSH listens on IPv4 |
-| 11 | `first-boot/11-report.sh` | User data, after the release. Sends the host keys and the server's public IPv6, if any, to eeploi over IPv4, every 30 seconds until eeploi takes or refuses them |
+| 11 | `first-boot/11-report.sh` | User data, after the release. Sends the host keys and the server's public IPv6, if any, to eeploi over IPv4, every 30 seconds until eeploi takes or refuses them; nothing with `REPORT_URL` `none` |
 
 `stack/start.sh`, `ubuntu-26.04/start.sh` (the user data's root and Ubuntu check), `first-boot/start.sh`, `stack/values.sh`, `first-boot/values.sh` and `first-boot/run.sh` are no steps: they set the shell options, the reports to eeploi and the values, and call the helper. Nor is `stack/fingerprint.sh` (Fingerprint), which is not part of a server's script, nor are the probes ([PROBES.md](PROBES.md)).
 
@@ -101,8 +101,8 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   Every `.sh` passes `bash -n`, and shellcheck passes on the scripts `bin/render.sh` makes from the steps (they are fragments): the whole first boot, the user data and each step as the helper runs it; on the checks and on `bin/`.
   The layout holds: `bin/check-layout.sh` says what it checks, step 1 and its check pinning the same Composer and sources (each key's SHA-256, address and component), and step 7 and its check allowing the same origins, one for each source, among it.
   Every `minisign -V` takes only a prehashed signature.
-  The first boot's report to eeploi works against a fake eeploi, and step 11 sends it over IPv4, with the server's IPv6 and without one. Step reports and the failure report go over IPv4 too.
-  The first boot's values are written root's and 0600, read as given and never as bash, refused when the file or a value is wrong, and a failure is reported once a server.
+  The first boot's report to eeploi works against a fake eeploi, and step 11 sends it over IPv4, with the server's IPv6 and without one. Step reports and the failure report go over IPv4 too. With `REPORT_URL` `none`, no report is tried: no curl runs, no group is marked sent, and a failure still deletes the values file.
+  The first boot's values are written root's and 0600, read as given and never as bash, refused when the file or a value is wrong, and a failure is reported once a server. `REPORT_URL` takes `none` and no other word.
   `bin/render.sh`'s values for a real server's test change only their own values in the user data, and the helper's download in place of `{helper_download}`; a value the server would refuse is refused. That download, of the helper release CI pins, checks its signature and SHA-256 and leaves the helper in place; another SHA-256 stops it.
   A release builds from a tag, matches its manifest, and refuses what the helper would refuse; `generic`'s manifest has every step but the clean baseline.
   One more, made-up OS folder, with no script changed and no `RECIPES_OS`, passes the layout once CI has its entry, and its release has a manifest per provider for each OS folder.
@@ -118,7 +118,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   The fingerprint prints only known facts.
   In a fresh container of the OS without the software, each probe prints nothing but the apt and kernel ones, and no error.
 - **`server (OS, DATABASE)`**: a whole server, built from the user data as eeploi renders it, passes the helper's own `recipe-run`, once for each database (`mariadb-server`, `mysql-server`, `postgresql`), each with PHP 8.5 from packages.sury.org, nginx, Node.js and Redis from their own sources.
-  The first boot runs every step of the release, each as a script of its own, then every check, and reports the host keys once, with no failure; its values file is gone after it.
+  The first boot runs every step of the release, each as a script of its own, then every check, and reports the host keys once, with no failure; its values file is gone after it. PostgreSQL's first boot has `REPORT_URL` `none`: it ends the same, and nothing tries to report.
   The helper is the release CI pins, with only its recipes key and its release address changed for a test key and a local server.
   `recipe-run` on a release built in CI ends `result ok` twice, the second time with every step the same, and fails when a check fails.
   After the first boot's updates no update waits, and their check fails without the record they leave (`/etc/eeploi/updated`).
@@ -154,6 +154,8 @@ The user data holds no value as shell code. eeploi fills in only two things:
 - `DEPLOY_KEY`, `TRUSTED_IPS`, `RANGES`, `DATABASE`;
 - `ADMIN_USER`, `ADMIN_KEY`, `ADMIN_HASH` (all three empty: no admin user).
 
+`REPORT_URL` is a web address, or `none`, written on purpose: the first boot then reports nothing, no failure, no step group and no host keys (D-33). A server for a test is read over SSH instead.
+
 `first-boot/start.sh` reads the file line by line and never sources it. Its rules, one line per key (the key and the pattern its whole value must match):
 - every key is required, each once;
 - no other line;
@@ -178,15 +180,16 @@ Its check: `/etc/eeploi` is root's and 0755; the user (not root) and the port (2
 `bin/render.sh` renders the user data with example values, for CI and for a look. Each of these sets one:
 - `RENDER_PHP`: the PHP version (`8.5`).
 - `RENDER_DATABASE`: the database, as `first-boot.conf` names it, or empty for none (`mariadb-server`).
-- `RENDER_REPORT_URL`: the report URL (`https://eeploi.example/report`).
+- `RENDER_REPORT_URL`: the report URL, or `none` for no report (`https://eeploi.example/report`).
 - `RENDER_TRUSTED_IPS`: eeploi's addresses (two documentation addresses).
 - `RENDER_ADMIN=none`: no admin user (`owner`, with a throwaway key and the hash of `password`).
 - `RENDER_RECIPES_VERSION`: the release the helper runs (`99.0.0`).
 - `RENDER_PROVIDER`: the provider, one of `providers` (`example`).
 - `RENDER_HELPER_VERSION` and `RENDER_HELPER_SHA256`, both or neither: the helper's download, as eeploi renders it: the release from GitHub, its prehashed signature checked against the helper's key (`HELPER_PUBKEY` in `ci.yml`), then the SHA-256 given (without them, an empty line).
-- `RENDER_ADMIN_KEY`: the admin user's public key line (its password stays `password`).
+- `RENDER_ADMIN_KEY`: the admin user's public key line.
+- `RENDER_ADMIN_HASH`: the admin user's password, as a SHA-512 or yescrypt crypt hash (`openssl passwd -6`), as step 4 takes it.
 
-Without the last four, the output is as before. For a real server's test, render `--bootstrap` at the release's tag, with the release, the provider, the helper with its SHA-256, the tester's key and the tester's address (`RENDER_TRUSTED_IPS`), then log in as `owner` on port 10022. A report URL that nothing answers keeps step 11 trying for 30 minutes after the first boot started, and then fails the first boot there.
+Without the last five, the output is as before. For a real server's test, render `--bootstrap` at the release's tag (0.20.0 or later), with the release, the provider, the helper with its SHA-256, the tester's key, the hash of a password made for the run, `RENDER_REPORT_URL=none` and the tester's address (`RENDER_TRUSTED_IPS`). Then log in as `owner` on port 10022 and read the result: `cloud-init status`, cloud-init's log and the helper's recipes state (`/var/lib/eeploi/recipes/state`). A report URL that nothing answers would keep step 11 trying for 30 minutes after the first boot started, then fail the first boot there.
 
 ## Releases
 
