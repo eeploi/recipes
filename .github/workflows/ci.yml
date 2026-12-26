@@ -557,7 +557,8 @@ jobs:
             ! bash /tmp/check-07'
 
       # A step that leaves a unit failed fails bin/run-twice.sh: step 9, in a copy of the repo,
-      # with a line more that breaks nginx. Then nginx runs again.
+      # with a line more that breaks nginx. nginx has step 10's Restart=on-failure here, so it is left
+      # restarting after a failure (D-38), which counts too. Then nginx runs again.
       - name: twice, a step that fails a unit
         run: |
           docker exec twice bash -euc '
@@ -902,10 +903,10 @@ jobs:
 
       # D-32: the server metapackages, with stand-in packages under their names and the targets'.
       # ubuntu-server depends on apport and multipath-tools, and on ci-tool; it recommends ci-rec and
-      # a package not there. ubuntu-server-minimal depends on ci-base (by version, or ci-other), snapd
-      # and multipath-tools. apport-core-dump-handler depends on apport, which depends on ci-own-a;
+      # a package not there. ubuntu-server-minimal depends on ci-base (by version, or ci-other), snapd,
+      # multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides. apport-core-dump-handler depends on apport, which depends on ci-own-a;
       # udisks2, multipath-tools and snapd depend on ci-own-b. Every ci- package and every target was
-      # installed as a dependency. Step 0 marks ci-tool, ci-rec and ci-base as installed by hand, so
+      # installed as a dependency. Step 0 marks ci-tool, ci-rec, ci-base and ci-tick as installed by hand, so
       # they stay, and purges the two metapackages, the five targets, then ci-own-a and ci-own-b, each
       # with a line: apt has nothing more to autoremove than before. A run again purges and keeps
       # nothing, and the check passes; it fails with snapd back.
@@ -917,16 +918,18 @@ jobs:
               printf "Package: %s\nVersion: 1.0\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: a stand-in\n" $1 > /tmp/debs/$1/DEBIAN/control
               if [ -n "${2:-}" ]; then echo "Depends: $2" >> /tmp/debs/$1/DEBIAN/control; fi
               if [ -n "${3:-}" ]; then echo "Recommends: $3" >> /tmp/debs/$1/DEBIAN/control; fi
+              if [ -n "${4:-}" ]; then echo "Provides: $4" >> /tmp/debs/$1/DEBIAN/control; fi
               dpkg-deb -b --root-owner-group /tmp/debs/$1 /tmp/debs/$1.deb > /dev/null
             }
             stand_in ubuntu-server "apport, multipath-tools, ci-tool" "ci-rec, ci-missing"
-            stand_in ubuntu-server-minimal "ci-base (>= 1.0) | ci-other, snapd, multipath-tools"
+            stand_in ubuntu-server-minimal "ci-base (>= 1.0) | ci-other, snapd, multipath-tools, ci-none | ci-clock"
+            stand_in ci-tick "" "" ci-clock
             stand_in apport-core-dump-handler apport
             stand_in apport ci-own-a
             for pkg in udisks2 multipath-tools snapd; do stand_in $pkg ci-own-b; done
             for pkg in ci-tool ci-rec ci-base ci-own-a ci-own-b; do stand_in $pkg; done
             dpkg -i /tmp/debs/*.deb > /dev/null
-            apt-mark auto ci-tool ci-rec ci-base ci-own-a ci-own-b apport multipath-tools snapd udisks2 > /dev/null
+            apt-mark auto ci-tool ci-rec ci-base ci-tick ci-own-a ci-own-b apport multipath-tools snapd udisks2 > /dev/null
             installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
             left() { apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort; }
             left > /tmp/before
@@ -939,7 +942,7 @@ jobs:
             for pkg in ubuntu-server ubuntu-server-minimal apport-core-dump-handler apport udisks2 multipath-tools snapd ci-own-a ci-own-b; do
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
-            for pkg in ci-tool ci-rec ci-base; do
+            for pkg in ci-tool ci-rec ci-base ci-tick; do
               installed $pkg || { echo "$pkg is gone"; exit 1; }
               apt-mark showmanual | grep -qxF $pkg || { echo "$pkg is not marked as installed by hand"; exit 1; }
             done
@@ -951,7 +954,7 @@ jobs:
             dpkg -i /tmp/debs/snapd.deb /tmp/debs/ci-own-b.deb > /dev/null
             if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with snapd back"; exit 1; fi
             grep -qxF "snapd is installed" /tmp/out || { cat /tmp/out; echo "the check failed on another line with snapd back"; exit 1; }
-            dpkg --purge snapd ci-own-b ci-tool ci-rec ci-base > /dev/null
+            dpkg --purge snapd ci-own-b ci-tool ci-rec ci-base ci-tick > /dev/null
             bash /tmp/check
             rm -r /tmp/debs'
 
@@ -1301,7 +1304,7 @@ jobs:
           FROM $OS_IMAGE
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
                 openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init curl minisign cron
-          RUN DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ubuntu-server udisks2 \
+          RUN DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ubuntu-server udisks2 apport-core-dump-handler \
             && mkdir -p /etc/systemd/system/apport.service.d \
             && printf '[Unit]\nConditionVirtualization=\n' > /etc/systemd/system/apport.service.d/ci.conf
           CMD ["/sbin/init"]
@@ -1358,6 +1361,12 @@ jobs:
             systemctl is-active apport.service
             grep "^|/usr/share/apport/" /proc/sys/kernel/core_pattern
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-before
+            # What ubuntu-server holds, but the packages step 0 purges; and where dpkg's log ends.
+            dpkg-query -W -f "\${Depends}" ubuntu-server | tr ",|" "\n" | awk "{ sub(/:.*/, \"\", \$1); print \$1 }" | while read -r pkg; do
+              case " udisks2 multipath-tools apport-core-dump-handler apport snapd " in *" $pkg "*) continue ;; esac
+              if [ -n "$pkg" ] && [ "$(dpkg-query -W -f "\${db:Status-Status}" "$pkg" 2> /dev/null)" = installed ]; then echo "$pkg"; fi
+            done > /root/held-before
+            wc -l < /var/log/dpkg.log > /root/dpkg-lines-before
             timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:8099/; do sleep 1; done"
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.
             timeout 1380 bash /root/user-data.sh > /root/user-data.log 2>&1 || { rc=$?; cat /root/user-data.log
@@ -1942,8 +1951,9 @@ jobs:
             echo "$found"'
 
       # D-32: the clean baseline purged ubuntu-server, udisks2, multipath-tools and apport, with what
-      # they left to autoremove: apt has nothing more to autoremove than before the first boot, the
-      # packages ubuntu-server held stay, apport's stop set core_pattern back to the kernel's own,
+      # they left to autoremove: apt has nothing more to autoremove than before the first boot, every
+      # other package ubuntu-server held stays and dpkg removed none of them meanwhile (step 1 puts
+      # git back, for one), apport's stop set core_pattern back to the kernel's own,
       # and fs.suid_dumpable is 0 (D-38). D-38: the database's main process, killed, runs again within
       # 60 s (PostgreSQL's cluster unit has Restart=no without step 10's drop-in), and logs in again.
       - name: server, the clean baseline and a restart after a crash
@@ -1953,9 +1963,14 @@ jobs:
             for pkg in ubuntu-server udisks2 multipath-tools apport-core-dump-handler apport; do
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
-            for pkg in git vim tmux lvm2 sos software-properties-common; do
+            grep -E "^(Purged|Kept) " /root/user-data.log || true
+            [ -s /root/held-before ] || { echo "ubuntu-server held nothing installed: the test proves nothing"; exit 1; }
+            tail -n +"$(( $(cat /root/dpkg-lines-before) + 1 ))" /var/log/dpkg.log \
+              | awk "\$3 == \"remove\" || \$3 == \"purge\" { sub(/:.*/, \"\", \$4); print \$4 }" | LC_ALL=C sort -u > /root/removed
+            while read -r pkg; do
               installed $pkg || { echo "$pkg is gone"; exit 1; }
-            done
+              if grep -qxF "$pkg" /root/removed; then echo "$pkg was removed in the first boot"; exit 1; fi
+            done < /root/held-before
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-after
             if LC_ALL=C comm -13 /root/autoremove-before /root/autoremove-after | grep .; then echo "left to autoremove, above"; exit 1; fi
             [ "$(cat /proc/sys/kernel/core_pattern)" = core ]
@@ -1965,7 +1980,6 @@ jobs:
               mysql-server) unit=mysql ;;
               postgresql) unit=postgresql@18-main ;;
             esac
-            [ "$(systemctl show -p Restart --value "$unit")" = on-failure ]
             pid=$(systemctl show -p MainPID --value "$unit")
             [ "$pid" != 0 ]
             kill -KILL "$pid"

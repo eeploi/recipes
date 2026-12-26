@@ -1,6 +1,7 @@
 # 10. Restart after a crash
-#     D-38: when the main process of nginx or the database dies, as at an OOM kill, systemd starts it
-#     again 5 s later. The units leave nginx and PostgreSQL's cluster down (Restart=no), and MySQL
+#     D-38: when nginx or the database fails, systemd starts it again 5 s later: its main process
+#     died, or the OOM killer killed one of its processes and systemd stopped the unit (its default
+#     OOMPolicy=stop). The units leave nginx and PostgreSQL's cluster down (Restart=no), and MySQL
 #     and MariaDB down after an exit with an error (on-abort). A drop-in for each unit installed
 #     under its own name: nginx, PostgreSQL's cluster template, MySQL, MariaDB (where MariaDB is
 #     there, mysql.service is its alias).

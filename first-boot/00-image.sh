@@ -40,15 +40,21 @@ image_left_before=$(image_autoremove)
 # D-32: the server metapackages go first, as they hold udisks2 (by fwupd), multipath-tools, apport
 # and snapd. Every other package one depends on or recommends is marked as installed by hand first,
 # so it stays and no autoremove takes it: on some images cloud-init, sudo and apparmor are held by
-# ubuntu-server-minimal alone.
+# ubuntu-server-minimal alone. For a virtual name, each installed package that provides it.
 image_targets='udisks2 multipath-tools apport-core-dump-handler apport snapd'
+image_providers() {
+  dpkg-query -W -f '${db:Status-Status} ${Package} ${Provides}\n' \
+    | awk -v name="$1" '$1 == "installed" { for (i = 3; i <= NF; i++) { p = $i; sub(/,$/, "", p); if (p == name) print $2 } }'
+}
 for image_meta in ubuntu-server ubuntu-server-minimal; do
   image_installed "$image_meta" || continue
   image_alone "$image_meta" || { echo "Kept $image_meta: its purge would take other packages"; continue; }
   image_keep=''
-  for image_pkg in $(dpkg-query -W -f '${Depends}, ${Recommends}' "$image_meta" | tr ',|' '\n' | sed -E 's/\(.*\)//; s/:any//; s/[[:space:]]//g'); do
-    case " $image_targets " in *" $image_pkg "*) continue ;; esac
-    if image_installed "$image_pkg"; then image_keep+=" $image_pkg"; fi
+  for image_dep in $(dpkg-query -W -f '${Depends}, ${Recommends}' "$image_meta" | tr ',|' '\n' | awk '{ sub(/:.*/, "", $1); print $1 }'); do
+    if image_installed "$image_dep"; then image_found=$image_dep; else image_found=$(image_providers "$image_dep"); fi
+    for image_pkg in $image_found; do
+      case " $image_targets " in *" $image_pkg "*) ;; *) image_keep+=" $image_pkg" ;; esac
+    done
   done
   # shellcheck disable=SC2086 # a word a package
   [ -z "$image_keep" ] || apt-mark manual $image_keep > /dev/null
@@ -57,7 +63,8 @@ done
 for image_pkg in droplet-agent droplet-agent-keyring modemmanager $image_targets; do
   image_installed "$image_pkg" || continue
   if image_alone "$image_pkg"; then
-    # apport's stop sets core_pattern back to the kernel's own, before its unit goes.
+    # apport's stop sets core_pattern back to the kernel's own, before its unit goes. The package
+    # stops the unit too, but not where a policy-rc.d holds back service stops, as in a container.
     if [ "$image_pkg" = apport-core-dump-handler ] && systemctl is-active --quiet apport.service 2> /dev/null; then
       systemctl stop apport.service
     fi

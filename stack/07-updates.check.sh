@@ -64,11 +64,10 @@ for key in net/ipv4/conf/{all,default}/log_martians; do
 done
 # D-38: no dump of a setuid program, and a kernel panic reboots. The file has each line, and the
 # kernel runs with each.
-for setting in 'kernel.panic = 10' 'fs.suid_dumpable = 0'; do
-  grep -qxF "$setting" /etc/sysctl.d/60-eeploi-kernel.conf || { echo "60-eeploi-kernel.conf: not $setting" >&2; exit 1; }
-done
-for key in kernel/panic=10 fs/suid_dumpable=0; do
-  [ "$(cat "/proc/sys/${key%=*}")" = "${key#*=}" ] || { echo "/proc/sys/${key%=*} is not ${key#*=}" >&2; exit 1; }
+for setting in kernel.panic=10 fs.suid_dumpable=0; do
+  key=${setting%=*} value=${setting#*=}
+  grep -qxF "$key = $value" /etc/sysctl.d/60-eeploi-kernel.conf || { echo "60-eeploi-kernel.conf: not $key = $value" >&2; exit 1; }
+  [ "$(cat "/proc/sys/${key//.//}")" = "$value" ] || { echo "/proc/sys/${key//.//} is not $value" >&2; exit 1; }
 done
 # Ctrl+Alt+Del restarts nothing: the target is masked, and a burst of presses does nothing now; the
 # drop-in has the line for the next boot.
