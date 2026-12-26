@@ -1956,6 +1956,7 @@ jobs:
       # git back, for one), apport's stop set core_pattern back to the kernel's own,
       # and fs.suid_dumpable is 0 (D-38). D-38: the database's main process, killed, runs again within
       # 60 s (PostgreSQL's cluster unit has Restart=no without step 10's drop-in), and logs in again.
+      # PHP-FPM gets no drop-in: its own unit, sury.org's here, has Restart=on-failure (D-38).
       - name: server, the clean baseline and a restart after a crash
         run: |
           docker exec server bash -euc '
@@ -1980,6 +1981,10 @@ jobs:
               mysql-server) unit=mysql ;;
               postgresql) unit=postgresql@18-main ;;
             esac
+            fpm=php$RENDER_PHP-fpm.service
+            fragment=$(systemctl show -p FragmentPath --value "$fpm")
+            grep -qx "Restart=on-failure" "$fragment" || { echo "$fragment: no Restart=on-failure"; exit 1; }
+            [ "$(systemctl show -p Restart --value "$fpm")" = on-failure ] || { echo "$fpm: Restart is not on-failure"; exit 1; }
             pid=$(systemctl show -p MainPID --value "$unit")
             [ "$pid" != 0 ]
             kill -KILL "$pid"
