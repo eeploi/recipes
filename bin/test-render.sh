@@ -56,6 +56,8 @@ refused() {
   grep -qxF "$why" "$tmp/err" || { cat "$tmp/err"; fail "did not say: $why"; }
   echo "refused: $why"
 }
+refused 'RENDER_REPORT_URL is no web address and not none: None' RENDER_REPORT_URL=None
+refused 'RENDER_REPORT_URL is no web address and not none: none ' RENDER_REPORT_URL='none '
 refused 'RENDER_PROVIDER is not in providers: example' RENDER_PROVIDER=example
 refused 'RENDER_PROVIDER is not in providers: hetzner' RENDER_PROVIDER=$'hetzner\nADMIN_USER=root'
 refused 'RENDER_RECIPES_VERSION is no version first-boot.conf takes: v0.20.0' RENDER_RECIPES_VERSION=v0.20.0
@@ -67,6 +69,8 @@ refused 'RENDER_ADMIN_KEY is no public key line without options' RENDER_ADMIN_KE
 refused 'RENDER_ADMIN_KEY is no public key line without options' RENDER_ADMIN_KEY="$key"$'\n'"$key"
 refused 'RENDER_ADMIN_KEY with RENDER_ADMIN=none' RENDER_ADMIN=none RENDER_ADMIN_KEY="$key"
 refused 'RENDER_ADMIN_HASH is no SHA-512 or yescrypt hash' RENDER_ADMIN_HASH=password
+refused 'RENDER_ADMIN_HASH is no SHA-512 or yescrypt hash' RENDER_ADMIN_HASH=
+refused 'RENDER_ADMIN_KEY is no public key line without options' RENDER_ADMIN_KEY=
 refused 'RENDER_ADMIN_HASH is no SHA-512 or yescrypt hash' RENDER_ADMIN_HASH="${hash}x"
 refused 'RENDER_ADMIN_HASH with RENDER_ADMIN=none' RENDER_ADMIN=none RENDER_ADMIN_HASH="$hash"
 

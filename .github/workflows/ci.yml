@@ -1264,8 +1264,8 @@ jobs:
         # others report to a fake eeploi.
         database: [mariadb-server, mysql-server, postgresql]
         include:
-          - { database: mariadb-server, db_source: mariadb, db_package: mariadb-server, db_site: deb.mariadb.org, report_url: 'http://127.0.0.1:8099/report' }
-          - { database: mysql-server, db_source: mysql, db_package: mysql-server, db_site: repo.mysql.com, report_url: 'http://127.0.0.1:8099/report' }
+          - { database: mariadb-server, db_source: mariadb, db_package: mariadb-server, db_site: deb.mariadb.org }
+          - { database: mysql-server, db_source: mysql, db_package: mysql-server, db_site: repo.mysql.com }
           - { database: postgresql, db_source: pgdg, db_package: postgresql-18, db_site: apt.postgresql.org, report_url: none }
     env:
       GH_TOKEN: ${{ github.token }}
@@ -1403,7 +1403,7 @@ jobs:
                   self.send_header(\"Content-Length\", \"0\")
                   self.end_headers()
           http.server.ThreadingHTTPServer((\"127.0.0.1\", 8099), Handler).serve_forever()"
-            RENDER_ADMIN=none bin/render.sh --bootstrap > /root/user-data.sh
+            RENDER_ADMIN=none RENDER_REPORT_URL=${RENDER_REPORT_URL:-http://127.0.0.1:8099/report} bin/render.sh --bootstrap > /root/user-data.sh
             systemctl is-active apport.service
             grep "^|/usr/share/apport/" /proc/sys/kernel/core_pattern
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-before

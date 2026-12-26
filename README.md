@@ -183,13 +183,15 @@ Its check: `/etc/eeploi` is root's and 0755; the user (not root) and the port (2
 - `RENDER_REPORT_URL`: the report URL, or `none` for no report (`https://eeploi.example/report`).
 - `RENDER_TRUSTED_IPS`: eeploi's addresses (two documentation addresses).
 - `RENDER_ADMIN=none`: no admin user (`owner`, with a throwaway key and the hash of `password`).
+
+For a real server's test, these set the rest, each checked with the rule the server uses. Without them, and without `RENDER_REPORT_URL=none`, the output is as before.
 - `RENDER_RECIPES_VERSION`: the release the helper runs (`99.0.0`).
 - `RENDER_PROVIDER`: the provider, one of `providers` (`example`).
 - `RENDER_HELPER_VERSION` and `RENDER_HELPER_SHA256`, both or neither: the helper's download, as eeploi renders it: the release from GitHub, its prehashed signature checked against the helper's key (`HELPER_PUBKEY` in `ci.yml`), then the SHA-256 given (without them, an empty line).
 - `RENDER_ADMIN_KEY`: the admin user's public key line.
 - `RENDER_ADMIN_HASH`: the admin user's password, as a SHA-512 or yescrypt crypt hash (`openssl passwd -6`), as step 4 takes it.
 
-Without the last five, the output is as before. For a real server's test, render `--bootstrap` at the release's tag (0.20.0 or later), with the release, the provider, the helper with its SHA-256, the tester's key, the hash of a password made for the run, `RENDER_REPORT_URL=none` and the tester's address (`RENDER_TRUSTED_IPS`). Then log in as `owner` on port 10022 and read the result: `cloud-init status`, cloud-init's log and the helper's recipes state (`/var/lib/eeploi/recipes/state`). A report URL that nothing answers would keep step 11 trying for 30 minutes after the first boot started, then fail the first boot there.
+For a real server's test, render `--bootstrap` at the release's tag (0.20.0 or later), with the release, the provider, the helper with its SHA-256, the tester's key, the hash of a password made for the run, `RENDER_REPORT_URL=none` and the tester's address (`RENDER_TRUSTED_IPS`). Then log in as `owner` on port 10022 and read the result: `cloud-init status`, cloud-init's log and the helper's recipes state (`/var/lib/eeploi/recipes/state`). A report URL that nothing answers would keep step 11 trying for 30 minutes after the first boot started, then fail the first boot there.
 
 ## Releases
 

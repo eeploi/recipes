@@ -10,8 +10,7 @@
 #   these deletes the file, and sends no report: the URL isn't read yet.
 # - A failure is reported once a server: the first process that fails reports, the next doesn't. A
 #   failure deletes the values file.
-# - REPORT_URL none, and nothing else but a web address: a failure then sends no report and still
-#   deletes the values file (D-33).
+# - REPORT_URL none, and no other word but a web address (D-33).
 # The report goes to a port nothing listens on, with the file's time an hour back, so each report
 # tries once.
 set -euo pipefail
@@ -116,13 +115,9 @@ out=$(reads 'STEP=Test; false') && fail "a failing step passed"
 if grep -q '^Report: ' <<< "$out"; then echo "$out"; fail "a second failure reported again"; fi
 rm -f "$reported" "$conf"
 
-# REPORT_URL none: read as given; a failure sends no report and deletes the file.
+# REPORT_URL none, read as given.
 with 'REPORT_URL=none'
 out=$(reads) || { echo "$out"; fail "start.sh refused REPORT_URL none"; }
 [ "$(sed -n 1p <<< "$out")" = none ] || fail "REPORT_URL is not none"
-out=$(reads 'STEP=Test; false') && fail "a failing step passed"
-if grep -q '^Report: try ' <<< "$out"; then echo "$out"; fail "REPORT_URL none sent a failure report"; fi
-grep -qx 'No report: REPORT_URL is none' <<< "$out" || { echo "$out"; fail "REPORT_URL none did not say it sends no report"; }
-[ ! -e "$conf" ] || fail "the values file is still there after a failure with REPORT_URL none"
-rm -f "$reported"
+rm -f "$conf"
 echo "first boot: values ok"

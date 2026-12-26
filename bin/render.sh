@@ -70,6 +70,10 @@ server_rule() {
 }
 # matches VALUE RULE: the whole value matches, byte by byte, as on the server.
 matches() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+if [ -n "${RENDER_REPORT_URL:-}" ]; then
+  rule=$(server_rule first-boot/start.sh 's/^REPORT_URL //p') || exit 2
+  matches "$report_url" "$rule" || { echo "RENDER_REPORT_URL is no web address and not none: $report_url" >&2; exit 2; }
+fi
 recipes_version=${RENDER_RECIPES_VERSION:-99.0.0}
 if [ -n "${RENDER_RECIPES_VERSION:-}" ]; then
   rule=$(server_rule first-boot/start.sh 's/^RECIPES_VERSION //p') || exit 2
@@ -84,7 +88,9 @@ if [ -n "${RENDER_PROVIDER:-}" ]; then
     exit 2
   fi
 fi
-if [ -n "${RENDER_ADMIN_KEY:-}" ]; then
+# The admin user's key and hash: set, even empty, they must pass, so a failed command never leaves
+# the example ones.
+if [ -n "${RENDER_ADMIN_KEY+set}" ]; then
   [ "${RENDER_ADMIN:-}" != none ] || { echo 'RENDER_ADMIN_KEY with RENDER_ADMIN=none' >&2; exit 2; }
   # Step 4's own: one key line, its type first, no options.
   # shellcheck disable=SC2016 # the $ is in a sed script
@@ -92,12 +98,11 @@ if [ -n "${RENDER_ADMIN_KEY:-}" ]; then
   matches "$RENDER_ADMIN_KEY" "$rule" || { echo 'RENDER_ADMIN_KEY is no public key line without options' >&2; exit 2; }
   admin_key=$RENDER_ADMIN_KEY
 fi
-if [ -n "${RENDER_ADMIN_HASH:-}" ]; then
+# shellcheck disable=SC2016 # the $ is in a sed script
+if [ -n "${RENDER_ADMIN_HASH+set}" ]; then
   [ "${RENDER_ADMIN:-}" != none ] || { echo 'RENDER_ADMIN_HASH with RENDER_ADMIN=none' >&2; exit 2; }
   # Step 4's own: a SHA-512 or a yescrypt crypt hash.
-  # shellcheck disable=SC2016 # the $ is in a sed script
   sha512=$(server_rule first-boot/04-admin-user.sh 's/^ *\[\[ \$admin_hash =~ \(.*\) \]\] \\$/\1/p') || exit 2
-  # shellcheck disable=SC2016 # the $ is in a sed script
   yescrypt=$(server_rule first-boot/04-admin-user.sh 's/^ *|| \[\[ \$admin_hash =~ \(.*\) \]\] \\$/\1/p') || exit 2
   matches "$RENDER_ADMIN_HASH" "$sha512" || matches "$RENDER_ADMIN_HASH" "$yescrypt" \
     || { echo 'RENDER_ADMIN_HASH is no SHA-512 or yescrypt hash' >&2; exit 2; }
