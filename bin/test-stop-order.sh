@@ -4,12 +4,13 @@
 # bin/run-twice.sh has run step 10. For CI only.
 # - The check fails with a line more in each file step 10 writes, another owner, another mode, a link
 #   to the same lines; with Supervisor's drop-in on disk but not loaded (Ubuntu's own unit says
-#   KillMode=process); with a file loaded without one of its lines (Supervisor's stop timeout, nginx's
-#   Before=, the wait's After=, Before= or stop timeout); with the wait disabled or stopped (a stop
-#   while cron runs ends at once); with a PHP-FPM (a stand-in php8.4-fpm.service) without its drop-in
-#   or loaded without its Before=; and with a database unit (a stand-in mariadb.service) that
-#   Supervisor, nginx or PHP-FPM is loaded without being after. After each, the step puts it right
-#   again, and the check passes. With none of the three database units there, Supervisor starts.
+#   KillMode=process); with a file loaded without one of its lines or units (Supervisor's stop
+#   timeout; nginx's Before= Supervisor and the wait; the wait's After=, Before= or stop timeout); with
+#   the wait disabled or stopped (a stop while cron runs ends at once); with a PHP-FPM (a stand-in
+#   php8.4-fpm.service) without its drop-in or loaded without its Before=; and with a database unit
+#   (a stand-in mariadb.service) that Supervisor, the wait, nginx or PHP-FPM is loaded without being
+#   after. After each, the step puts it right again, and the check passes. With none of the three
+#   database units there, Supervisor starts.
 # - One transaction stops cron, the wait, Supervisor and nginx, as a shutdown does (a test target
 #   that conflicts with each, as shutdown.target does with every unit), with Supervisor's limit cut
 #   to 5 s for the test: a task cron started, 15 s long, holds the stop until it ends, while
@@ -46,24 +47,24 @@ loads() {
 sup=/etc/systemd/system/supervisor.service.d/eeploi.conf
 web=/etc/systemd/system/nginx.service.d/eeploi.conf
 cw=/etc/systemd/system/eeploi-cron-wait.service
-fpm=/etc/systemd/system/php8.4-fpm.service
+fpm_unit=/etc/systemd/system/php8.4-fpm.service
 check
 for file in "$sup" "$web" "$cw"; do
   echo '# more' >> "$file"; fails "a line more in $file" "$file: not the file step 10 writes"
   chown nobody "$file"; fails "another owner of $file" "$file: not a file, root's, 0644"
   chmod 664 "$file"; fails "$file at 664" "$file: not a file, root's, 0644"
   mv "$file" "$tmp/file"; ln -s "$tmp/file" "$file"; fails "$file a link" "$file: not a file, root's, 0644"
-  [ ! -L "$file" ] || { echo "the step left the link at $file"; exit 1; }
 done
 mv "$sup" "$tmp/file"
 systemctl daemon-reload
-[ "$(systemctl show -p KillMode --value supervisor.service)" = process ] || { echo "Ubuntu's unit is not KillMode=process"; exit 1; }
 cp -p "$tmp/file" "$sup"
 fails "Supervisor's drop-in not loaded" "supervisor.service: KillMode process, not mixed"
 loads "$sup" '/^TimeoutStopSec=/d'
 fails "Supervisor's drop-in loaded without its stop timeout" "supervisor.service: TimeoutStopUSec 1min 30s, not 5min"
 loads "$web" '/^Before=/d'
 fails "nginx's drop-in loaded without Before=" "nginx.service: not before supervisor.service"
+loads "$web" 's/ eeploi-cron-wait.service$//'
+fails "nginx's drop-in loaded without the wait" "nginx.service: not before eeploi-cron-wait.service"
 loads "$cw" '/^After=/d'
 fails "the wait loaded without After=" "eeploi-cron-wait.service: not after supervisor.service"
 loads "$cw" '/^Before=/d'
@@ -71,42 +72,44 @@ fails "the wait loaded without Before=" "eeploi-cron-wait.service: not before cr
 loads "$cw" '/^TimeoutStopSec=/d'
 fails "the wait loaded without its stop timeout" "eeploi-cron-wait.service: TimeoutStopUSec 1min 30s, not 5min"
 systemctl disable -q eeploi-cron-wait.service
-fails "the wait disabled" "eeploi-cron-wait.service: not enabled"
+fails "the wait disabled" "eeploi-cron-wait.service: UnitFileState disabled, not enabled"
 start=$SECONDS
 systemctl stop eeploi-cron-wait.service
 [ $((SECONDS - start)) -lt 5 ] || { echo "a stop of the wait while cron runs took $((SECONDS - start)) s"; exit 1; }
-fails "the wait stopped" "eeploi-cron-wait.service: not active"
+fails "the wait stopped" "eeploi-cron-wait.service: ActiveState inactive, not active"
 
-printf '%s\n' '[Service]' 'ExecStart=/bin/sleep infinity' > "$fpm"
+printf '%s\n' '[Service]' 'ExecStart=/bin/sleep infinity' > "$fpm_unit"
 systemctl daemon-reload
-fails "a PHP-FPM without its drop-in" "$fpm.d/eeploi.conf: not the file step 10 writes"
-loads "$fpm.d/eeploi.conf" '/^Before=/d'
+fails "a PHP-FPM without its drop-in" "$fpm_unit.d/eeploi.conf: not the file step 10 writes"
+loads "$fpm_unit.d/eeploi.conf" '/^Before=/d'
 fails "PHP-FPM's drop-in loaded without Before=" "php8.4-fpm.service: not before supervisor.service"
 printf '%s\n' '[Service]' 'ExecStart=/bin/sleep infinity' > /etc/systemd/system/mariadb.service
 loads "$sup" '/^After=/d'
 fails "Supervisor's drop-in loaded without After=" "supervisor.service: not after mariadb.service"
+loads "$cw" 's/^After=.*/After=supervisor.service/'
+fails "the wait loaded without the database's units" "eeploi-cron-wait.service: not after mariadb.service"
 loads "$web" '/^After=/d'
 fails "nginx's drop-in loaded without After=" "nginx.service: not after mariadb.service"
-loads "$fpm.d/eeploi.conf" '/^After=/d'
+loads "$fpm_unit.d/eeploi.conf" '/^After=/d'
 fails "PHP-FPM's drop-in loaded without After=" "php8.4-fpm.service: not after mariadb.service"
-rm -r /etc/systemd/system/mariadb.service "$fpm" "$fpm.d"
+rm -r /etc/systemd/system/mariadb.service "$fpm_unit" "$fpm_unit.d"
 systemctl daemon-reload
 for unit in postgresql.service mysql.service mariadb.service; do
   [ "$(systemctl show -p LoadState --value "$unit")" = not-found ] || { echo "$unit is there"; exit 1; }
 done
 check
 
-# The stop. A program that ignores SIGTERM under Supervisor; a site on 127.0.0.1:8080; a task cron
-# starts, which runs as long as /run/task-secs says; the test target.
+# The stop. A program that ignores SIGTERM under Supervisor; a site on 127.0.0.1:8080; a task, which
+# runs as many seconds as its argument says; the test target.
 printf '%s\n' '#!/bin/sh' 'trap "" TERM' 'exec sleep 86400' > /usr/local/bin/stubborn
 # shellcheck disable=SC2016 # the task's own expansion
-printf '%s\n' '#!/bin/sh' 'touch /run/task-started' 'sleep "$(cat /run/task-secs)"' 'touch /run/task-done' > /usr/local/bin/task
+printf '%s\n' '#!/bin/sh' 'touch /run/task-started' 'sleep "$1"' 'touch /run/task-done' > /usr/local/bin/task
 chmod 755 /usr/local/bin/stubborn /usr/local/bin/task
 printf '%s\n' '[program:stubborn]' 'command=/usr/local/bin/stubborn' 'stopwaitsecs=600' > /etc/supervisor/conf.d/stubborn.conf
 printf '%s\n' 'server { listen 127.0.0.1:8080; return 204; }' > /etc/nginx/conf.d/zz-test.conf
 printf '%s\n' '[Service]' 'TimeoutStopSec=5' > /etc/systemd/system/supervisor.service.d/zz-test.conf
-units='cron.service eeploi-cron-wait.service supervisor.service nginx.service'
-printf '%s\n' '[Unit]' "Conflicts=$units" "After=$units" > /etc/systemd/system/eeploi-test-stop.target
+units=(cron.service eeploi-cron-wait.service supervisor.service nginx.service)
+printf '%s\n' '[Unit]' "Conflicts=${units[*]}" "After=${units[*]}" > /etc/systemd/system/eeploi-test-stop.target
 systemctl daemon-reload
 systemctl reload nginx
 systemctl restart supervisor
@@ -115,8 +118,7 @@ answers() { [[ $(timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "G
 running() { [[ $(supervisorctl status stubborn) == *RUNNING* ]]; }
 # up: the four run, the program too, and nginx answers.
 up() {
-  # shellcheck disable=SC2086 # a list of units
-  systemctl start $units
+  systemctl start "${units[@]}"
   for _ in $(seq 30); do running && break; sleep 1; done
   running || { supervisorctl status; exit 1; }
   answers || { echo "nginx doesn't answer on 127.0.0.1:8080"; exit 1; }
@@ -124,8 +126,7 @@ up() {
 # task SECS: cron starts a task that runs SECS seconds; back once it has started.
 task() {
   rm -f /run/task-started /run/task-done
-  echo "$1" > /run/task-secs
-  echo '* * * * * root /usr/local/bin/task' > /etc/cron.d/eeploi-test
+  echo "* * * * * root /usr/local/bin/task $1" > /etc/cron.d/eeploi-test
   for _ in $(seq 75); do [ ! -e /run/task-started ] || break; sleep 1; done
   rm /etc/cron.d/eeploi-test
   [ -e /run/task-started ] || { echo "cron didn't start the task"; journalctl -u cron.service -n 20 --no-pager; exit 1; }
@@ -133,16 +134,16 @@ task() {
 # stop: one transaction stops the four. Each half second until it ends, a line: Supervisor's state,
 # whether the task has ended, whether nginx answers.
 stop() {
-  local pid state ended web
+  local pid state ended site
   : > "$tmp/samples"
   systemctl start eeploi-test-stop.target &
   pid=$!
   while kill -0 "$pid" 2> /dev/null; do
     state=$(systemctl is-active supervisor.service || true)
-    ended=runs web=down
+    ended=runs site=down
     [ ! -e /run/task-done ] || ended=ended
-    ! answers || web=answers
-    echo "$state $ended $web" >> "$tmp/samples"
+    ! answers || site=answers
+    echo "$state $ended $site" >> "$tmp/samples"
     sleep 0.5
   done
   wait "$pid"

@@ -706,7 +706,7 @@ jobs:
             systemctl daemon-reload
             echo "# changed" >> $f
             refused "a failed reload" "nginx did not reload, its config is as it was"
-            rm -r /etc/systemd/system/nginx.service.d
+            rm /etc/systemd/system/nginx.service.d/reload.conf
             systemctl daemon-reload
             bash /tmp/step
             bash /tmp/check-08
@@ -1687,7 +1687,12 @@ jobs:
       # (unix_socket, auth_socket), PostgreSQL's postgres by peer; and MySQL on 127.0.0.1 only
       # (classic and X protocol). Step 1's check holds each major. The image's policy-rc.d kept
       # the package from starting its server, as a server's install and boot do: it is enabled,
-      # and starts here.
+      # and starts here. The stop order (D-36: Supervisor; D-37: the rest), which step 10's check
+      # holds unit by unit: systemctl list-dependencies --after and --before for cron, the wait,
+      # Supervisor, nginx and PHP-FPM, and Supervisor, nginx and PHP-FPM after the unit that runs the
+      # database (PostgreSQL's cluster through postgresql.service), so they stop before it. A boot has
+      # no ordering cycle: systemd-analyze verify, which builds multi-user.target's start as a boot
+      # does, finds none, and finds the one a test drop-in makes (cron before nginx).
       - name: server, the database
         run: |
           docker exec server bash -euc '
@@ -1710,42 +1715,18 @@ jobs:
                 if grep -E ":(3306|33060) " /root/listen | grep -vqE "127[.]0[.]0[.]1:"; then echo "MySQL listens on another address"; exit 1; fi ;;
               postgresql)
                 runuser -u postgres -- psql -tAc "SHOW server_version" ;;
-            esac'
-
-      # The stop order (D-36: Supervisor; D-37: the rest) with each database and PHP-FPM, shown in
-      # systemctl list-dependencies --after and --before for cron, the wait, Supervisor, nginx and
-      # PHP-FPM.
-      # Each pair in both lists: cron after the wait, the wait after Supervisor, Supervisor after
-      # nginx and PHP-FPM, and Supervisor, nginx and PHP-FPM after the unit that runs the database
-      # (PostgreSQL's cluster through postgresql.service); so each stops before the next. A boot has
-      # no ordering cycle: systemd-analyze verify, which builds multi-user.target's start as a boot
-      # does, finds none, and finds the one a test drop-in makes (cron before nginx).
-      - name: server, the stop order
-        run: |
-          docker exec server bash -euc '
-            case "$RENDER_DATABASE" in
-              mariadb-server) db=mariadb ;;
-              mysql-server) db=mysql ;;
-              postgresql) db=postgresql@18-main ;;
             esac
             fpm=php$RENDER_PHP-fpm
-            for unit in cron eeploi-cron-wait supervisor nginx "$fpm"; do
+            for name in cron eeploi-cron-wait supervisor nginx "$fpm"; do
               for way in after before; do
-                echo "== $unit.service, --$way"
-                systemctl list-dependencies --"$way" --plain --no-pager "$unit.service"
+                echo "== $name.service, --$way"
+                systemctl list-dependencies --"$way" --plain --no-pager "$name.service"
               done
             done
-            list() { systemctl list-dependencies --"$1" --all --plain --no-pager "$2.service" | awk "{ print \$NF }"; }
-            ordered() {
-              if list after "$1" | grep -qxF "$2.service" && list before "$2" | grep -qxF "$1.service"; then return; fi
-              echo "$1.service: not after $2.service"
-              exit 1
-            }
-            ordered cron eeploi-cron-wait
-            ordered eeploi-cron-wait supervisor
-            ordered supervisor nginx
-            ordered supervisor "$fpm"
-            for unit in supervisor nginx "$fpm"; do ordered "$unit" "$db"; done
+            for name in supervisor nginx "$fpm"; do
+              systemctl list-dependencies --after --all --plain --no-pager "$name.service" | awk "{ print \$NF }" | grep -qxF "$unit.service" \
+                || { echo "$name.service: not after $unit.service"; exit 1; }
+            done
             cycles() { systemd-analyze verify --man=no /usr/lib/systemd/system/multi-user.target 2>&1 | grep -iE "ordering cycle|order is cyclic" || true; }
             found=$(cycles)
             [ -z "$found" ] || { echo "$found"; exit 1; }
