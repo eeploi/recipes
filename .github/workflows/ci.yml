@@ -1122,10 +1122,10 @@ jobs:
             printf "%s\n" "[Journal]" "SystemMaxUse = 4G" > /etc/systemd/journald.conf.d/zz-test.conf
             fails "a drop-in read after it" "journald: SystemMaxUse 4G, not 500M"'
 
-      # D-38: step 7's check fails without either line of its kernel sysctl file, with kernel.panic 0
-      # and with fs.suid_dumpable 2 (as apport sets it); with a stand-in apport.service enabled and
-      # running, and with it masked but running; after each, the step puts it right again, and leaves
-      # the unit masked and stopped.
+      # D-38: step 7 runs first, as a test above left its apt config changed. Its check fails without
+      # either line of its kernel sysctl file, with kernel.panic 0 and with fs.suid_dumpable 2 (as
+      # apport sets it), with a stand-in apport.service enabled and running, and with it masked but
+      # running; after each, the step puts it right again, and leaves the unit masked and stopped.
       - name: step 7, panics and setuid dumps
         run: |
           docker exec twice bash -euc '
@@ -1137,6 +1137,7 @@ jobs:
               bash /tmp/step > /dev/null
               bash /tmp/check
             }
+            bash /tmp/step > /dev/null
             bash /tmp/check
             for setting in "kernel.panic = 10" "fs.suid_dumpable = 0"; do
               grep -vxF "$setting" /etc/sysctl.d/60-eeploi-kernel.conf > /tmp/kernel.conf
