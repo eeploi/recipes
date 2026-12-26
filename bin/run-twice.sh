@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs each always step from markers twice, then its check, as root in a throwaway container: a
-# step that is safe on a live server leaves /etc the same on a second run, and fails no unit.
+# step that is safe on a live server leaves /etc the same on a second run, and fails no unit: none
+# left failed, nor restarting after a failure (Restart=on-failure).
 # For CI only.
 # Usage: bin/run-twice.sh [FILE...]   those steps instead of the always ones
 set -euo pipefail
@@ -12,7 +13,7 @@ trap 'rm -rf "$tmp"' EXIT
 # shellcheck source=bin/helper-env.sh
 . bin/helper-env.sh
 
-failed() { systemctl list-units --state=failed --plain --no-legend | awk '{ print $1 }' | LC_ALL=C sort; }
+failed() { systemctl list-units --state=failed,auto-restart,auto-restart-queued --plain --no-legend | awk '{ print $1 }' | LC_ALL=C sort; }
 
 fail=0
 while read -r file; do

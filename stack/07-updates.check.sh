@@ -62,6 +62,20 @@ for key in net/ipv4/conf/{all,default}/log_martians; do
   [ "$(grep -sE "^[[:space:]]*${key}[[:space:]]*=" /etc/ufw/sysctl.conf | sort -u)" = "$key=1" ] \
     || { echo "/etc/ufw/sysctl.conf: not $key=1" >&2; exit 1; }
 done
+# D-38: no dump of a setuid program, and a kernel panic reboots. The file has each line, and the
+# kernel runs with each.
+for setting in kernel.panic=10 fs.suid_dumpable=0; do
+  key=${setting%=*} value=${setting#*=}
+  grep -qxF "$key = $value" /etc/sysctl.d/60-eeploi-kernel.conf || { echo "60-eeploi-kernel.conf: not $key = $value" >&2; exit 1; }
+  [ "$(cat "/proc/sys/${key//.//}")" = "$value" ] || { echo "/proc/sys/${key//.//} is not $value" >&2; exit 1; }
+done
+# D-38: apport doesn't run: where its unit is installed, it is masked and not active. list-unit-files
+# fails when no unit file matches.
+apport=$(systemctl list-unit-files --no-legend apport.service | awk '$1 == "apport.service" { print $2 }') || true
+if [ -n "$apport" ]; then
+  [ "$apport" = masked ] || { echo "apport.service: $apport, not masked" >&2; exit 1; }
+  ! systemctl is-active --quiet apport.service || { echo "apport.service is active" >&2; exit 1; }
+fi
 # Ctrl+Alt+Del restarts nothing: the target is masked, and a burst of presses does nothing now; the
 # drop-in has the line for the next boot.
 [ "$(systemctl is-enabled ctrl-alt-del.target 2>/dev/null)" = masked ] \

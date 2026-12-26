@@ -1,5 +1,6 @@
 # 7. Security updates only (and each project's own source), services restarted after one, SCTP, RDS and TIPC
-# blocked, no ICMP redirects, martians logged, BBR, no restart by Ctrl+Alt+Del, two login notices gone
+# blocked, no ICMP redirects, martians logged, BBR, no setuid dumps and apport masked where it stays, a
+# reboot after a kernel panic, no restart by Ctrl+Alt+Del, two login notices gone
 STEP='7. Updates and kernel hardening'
 # apt.conf lists add up: #clear empties Ubuntu's list of origins (50unattended-upgrades, which has the
 # release pocket in it too) and any origin pattern, so security updates only is what is set: Ubuntu's
@@ -83,6 +84,17 @@ for key in net/ipv4/conf/{all,default}/log_martians; do
   sed -i -E -e "s|^[[:space:]]*${key}[[:space:]]*=.*|$key=1|" -e "\$a\\" /etc/ufw/sysctl.conf
   grep -qxF "$key=1" /etc/ufw/sysctl.conf || echo "$key=1" >> /etc/ufw/sysctl.conf
 done
+# D-38: no dump of a setuid program's memory, secrets too, and after a kernel panic the server reboots
+# in 10 s instead of hanging until someone power-cycles it. kernel.panic_on_oops stays the kernel's.
+# Step 0 purges apport, which sends every crash dump to /var/crash (D-32), so core_pattern is the
+# kernel's own. Where apport's unit stays (a generic server has no step 0, D-33), it is stopped,
+# which sets core_pattern and suid_dumpable back, and masked, so it sets neither again at a boot.
+if [ -n "$(systemctl list-unit-files --no-legend apport.service | awk '$1 == "apport.service"')" ]; then
+  if systemctl is-active --quiet apport.service; then systemctl stop apport.service; fi
+  systemctl mask --quiet apport.service
+fi
+printf '%s\n' 'kernel.panic = 10' 'fs.suid_dumpable = 0' > /etc/sysctl.d/60-eeploi-kernel.conf
+/usr/lib/systemd/systemd-sysctl /etc/sysctl.d/60-eeploi-kernel.conf
 # Ctrl+Alt+Del in a provider's web console doesn't restart the server: one keystroke there could
 # cut off a first boot halfway. Masking the target stops one press; CtrlAltDelBurstAction=none stops
 # more than seven within two seconds, which otherwise force a reboot. A planned restart (systemctl reboot, the

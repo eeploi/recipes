@@ -1,9 +1,10 @@
 # 0. The image's extras go, so every server starts the same whatever its provider's image brought
 #    (D-32: the users the image made, with cloud-init's sudo rule for them; DigitalOcean's
-#    droplet-agent, its keyring, apt source and pin; ModemManager; what those purges leave to
-#    autoremove; swap files; sysctl files no package owns; no key fingerprints of a deleted default
-#    user in cloud-init's boot. Kept: cloud-init, the network config, the provider's apt mirror,
-#    snapd (its purge takes ubuntu-server-minimal) and what the image itself left to autoremove.
+#    droplet-agent, its keyring, apt source and pin; ModemManager; the server metapackages, then
+#    udisks2, multipath-tools, apport and snapd; what those purges leave to autoremove; swap files;
+#    sysctl files no package owns; no key fingerprints of a deleted default user in cloud-init's boot.
+#    Kept: cloud-init, the network config, the provider's apt mirror, every other package the
+#    metapackages held, and what the image itself left to autoremove.
 #    The users deleted are recorded in /etc/eeploi/image-users. Users go only before the helper's
 #    first good run of the recipes (its state) and while there is no record: on a server eeploi set
 #    up, any user is eeploi's or the owner's).
@@ -30,19 +31,39 @@ touch "$image_record"
 chown root:root "$image_record"
 chmod 644 "$image_record"
 rm -f /etc/sudoers.d/90-cloud-init-users
-# A root agent of the provider's, and ModemManager, each only when it goes alone: a purge that
-# would take another package (a metapackage such as ubuntu-server-minimal) leaves it installed.
+# A root agent of the provider's, ModemManager and what a server doesn't use, each only when it goes
+# alone: a purge that would take another package leaves it installed.
 image_installed() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null)" = installed ]; }
 image_alone() { [ "$(apt-get -s purge "$1" | awk '$1 == "Purg" { print $2 }')" = "$1" ]; }
 image_autoremove() { apt-get -s autoremove | awk '$1 == "Remv" || $1 == "Purg" { print $2 }' | LC_ALL=C sort; }
 image_left_before=$(image_autoremove)
-for image_pkg in droplet-agent droplet-agent-keyring modemmanager; do
+# D-32: the server metapackages go first, as they hold udisks2 (by fwupd), multipath-tools, apport
+# and snapd. Every other package one depends on or recommends is marked as installed by hand first,
+# so it stays and no autoremove takes it: on some images cloud-init, sudo and apparmor are held by
+# ubuntu-server-minimal alone. For a virtual name, each installed package that provides it.
+# apport-core-dump-handler's purge stops apport, which sets core_pattern back to the kernel's own.
+image_targets='udisks2 multipath-tools apport-core-dump-handler apport snapd'
+image_providers() {
+  dpkg-query -W -f '${db:Status-Status} ${Package} ${Provides}\n' \
+    | awk -v name="$1" '$1 == "installed" { for (i = 3; i <= NF; i++) { p = $i; sub(/,$/, "", p); if (p == name) print $2 } }'
+}
+for image_pkg in ubuntu-server ubuntu-server-minimal droplet-agent droplet-agent-keyring modemmanager $image_targets; do
   image_installed "$image_pkg" || continue
-  if image_alone "$image_pkg"; then
-    DEBIAN_FRONTEND=noninteractive apt-get purge -yq "$image_pkg"
-  else
-    echo "Kept $image_pkg: its purge would take other packages"
-  fi
+  image_alone "$image_pkg" || { echo "Kept $image_pkg: its purge would take other packages"; continue; }
+  case $image_pkg in
+    ubuntu-server | ubuntu-server-minimal)
+      image_keep=''
+      for image_dep in $(dpkg-query -W -f '${Depends}, ${Recommends}' "$image_pkg" | tr ',|' '\n' | awk '{ sub(/:.*/, "", $1); print $1 }'); do
+        if image_installed "$image_dep"; then image_found=$image_dep; else image_found=$(image_providers "$image_dep"); fi
+        for image_held in $image_found; do
+          case " $image_targets " in *" $image_held "*) ;; *) image_keep+=" $image_held" ;; esac
+        done
+      done
+      # shellcheck disable=SC2086 # a word a package
+      [ -z "$image_keep" ] || apt-mark manual $image_keep > /dev/null
+      ;;
+  esac
+  DEBIAN_FRONTEND=noninteractive apt-get purge -yq "$image_pkg"
 done
 # What those purges left to autoremove (ModemManager's usb-modeswitch, with the Tcl it runs on), each
 # only when it goes alone, as above; again until a round purges nothing, as one may go alone only

@@ -106,6 +106,7 @@ web-server 8. nginx: real visitor IPs
 web-server 8. nginx
 web-server 9. Logs
 web-server 10. Stop order
+web-server 10. Restart after a crash
 web-server 10. Start everything
 GROUPS
 step_report() {
