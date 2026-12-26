@@ -11,7 +11,9 @@ for unit in nginx.service postgresql@.service mysql.service mariadb.service; do
     || { echo "$dropin: not the drop-in step 10 writes" >&2; exit 1; }
   [ "$(stat -c '%F %U:%G %a' "$dropin")" = 'regular file root:root 644' ] || { echo "$dropin: not a file, root's, 0644" >&2; exit 1; }
   loaded=$unit
-  [ "$unit" != postgresql@.service ] || loaded=$(systemctl list-units --all --plain --no-legend 'postgresql@*.service' | awk '{ print $1 }')
+  if [ "$unit" = postgresql@.service ]; then
+    loaded=$(systemctl list-units --all --plain --no-legend 'postgresql@*.service' | awk '{ print $1 }') || true
+  fi
   for id in $loaded; do
     is=$(systemctl show -p Restart --value "$id")
     [ "$is" = on-failure ] || { echo "$id: Restart $is, not on-failure" >&2; exit 1; }
