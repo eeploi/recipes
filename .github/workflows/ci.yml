@@ -901,7 +901,8 @@ jobs:
             if LC_ALL=C comm -13 /tmp/before /tmp/after | grep .; then echo "left to autoremove, above"; exit 1; fi
             if grep "^Kept " /tmp/out; then echo "kept, above"; exit 1; fi'
 
-      # D-32: the server metapackages, with stand-in packages under their names and the targets'.
+      # D-32: the server metapackages, with stand-in packages under their names and the targets', at
+      # version 9999, as the real base-files breaks an older ubuntu-server.
       # ubuntu-server depends on apport and multipath-tools, and on ci-tool; it recommends ci-rec and
       # a package not there. ubuntu-server-minimal depends on ci-base (by version, or ci-other), snapd,
       # multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides. apport-core-dump-handler depends on apport, which depends on ci-own-a;
@@ -915,7 +916,7 @@ jobs:
           docker exec twice bash -euc '
             stand_in() {
               mkdir -p /tmp/debs/$1/DEBIAN
-              printf "Package: %s\nVersion: 1.0\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: a stand-in\n" $1 > /tmp/debs/$1/DEBIAN/control
+              printf "Package: %s\nVersion: 9999\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: a stand-in\n" $1 > /tmp/debs/$1/DEBIAN/control
               if [ -n "${2:-}" ]; then echo "Depends: $2" >> /tmp/debs/$1/DEBIAN/control; fi
               if [ -n "${3:-}" ]; then echo "Recommends: $3" >> /tmp/debs/$1/DEBIAN/control; fi
               if [ -n "${4:-}" ]; then echo "Provides: $4" >> /tmp/debs/$1/DEBIAN/control; fi
@@ -1361,7 +1362,7 @@ jobs:
             systemctl is-active apport.service
             grep "^|/usr/share/apport/" /proc/sys/kernel/core_pattern
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-before
-            # What ubuntu-server holds, but the packages step 0 purges; and where dpkg's log ends.
+            # What ubuntu-server holds, but the packages step 0 purges; and where the dpkg log ends.
             dpkg-query -W -f "\${Depends}" ubuntu-server | tr ",|" "\n" | awk "{ sub(/:.*/, \"\", \$1); print \$1 }" | while read -r pkg; do
               case " udisks2 multipath-tools apport-core-dump-handler apport snapd " in *" $pkg "*) continue ;; esac
               if [ -n "$pkg" ] && [ "$(dpkg-query -W -f "\${db:Status-Status}" "$pkg" 2> /dev/null)" = installed ]; then echo "$pkg"; fi
