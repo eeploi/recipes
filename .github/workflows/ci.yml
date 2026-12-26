@@ -1123,7 +1123,9 @@ jobs:
             fails "a drop-in read after it" "journald: SystemMaxUse 4G, not 500M"'
 
       # D-38: step 7's check fails without either line of its kernel sysctl file, with kernel.panic 0
-      # and with fs.suid_dumpable 2 (as apport sets it); after each, the step puts it right again.
+      # and with fs.suid_dumpable 2 (as apport sets it); with a stand-in apport.service enabled and
+      # running, and with it masked but running; after each, the step puts it right again, and leaves
+      # the unit masked and stopped.
       - name: step 7, panics and setuid dumps
         run: |
           docker exec twice bash -euc '
@@ -1142,7 +1144,24 @@ jobs:
               fails "no $setting" "60-eeploi-kernel.conf: not $setting"
             done
             echo 0 > /proc/sys/kernel/panic; fails "kernel.panic 0" "/proc/sys/kernel/panic is not 10"
-            echo 2 > /proc/sys/fs/suid_dumpable; fails "fs.suid_dumpable 2" "/proc/sys/fs/suid_dumpable is not 0"'
+            echo 2 > /proc/sys/fs/suid_dumpable; fails "fs.suid_dumpable 2" "/proc/sys/fs/suid_dumpable is not 0"
+            printf "%s\n" "[Service]" "Type=oneshot" "RemainAfterExit=yes" "ExecStart=/bin/true" "" "[Install]" "WantedBy=multi-user.target" \
+              > /usr/lib/systemd/system/apport.service
+            systemctl daemon-reload
+            systemctl enable --quiet --now apport.service
+            fails "apport running" "apport.service: enabled, not masked"
+            [ "$(systemctl is-enabled apport.service)" = masked ] || { echo "the step left apport unmasked"; exit 1; }
+            if systemctl is-active --quiet apport.service; then echo "the step left apport running"; exit 1; fi
+            systemctl unmask --quiet apport.service
+            systemctl start apport.service
+            systemctl mask --quiet apport.service
+            fails "apport masked but running" "apport.service is active"
+            if systemctl is-active --quiet apport.service; then echo "the step left apport running"; exit 1; fi
+            systemctl unmask --quiet apport.service
+            systemctl disable --quiet apport.service
+            rm /usr/lib/systemd/system/apport.service
+            systemctl daemon-reload
+            bash /tmp/check'
 
       # Every check runs on its own, as the helper runs it, and leaves /etc, fail2ban and nginx as
       # they were, passing or not (bin/checks-read-only.sh). A failing check stops at its failing
