@@ -400,10 +400,10 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - The checks read the files, `/proc/sys`, `systemctl show`, and journald's settings in effect from its config files (`systemd-analyze cat-config`).
 - **Why:** checked on 2026-12-26 on a server built by these recipes (Ubuntu 26.04), and on one set up by another panel, which had the same gaps: a main process killed stayed down, a panic hung the server, and the journal could grow to 2.5 GB on a 25 GB disk.
 - **Accepted:**
-  - At 5 s apart, systemd's default start limit (5 starts in 10 s) is never reached: a main process that fails at every start, such as after a config error, is tried again every 5 s until it starts.
+  - At 5 s apart, systemd's default start limit (5 starts in 10 s) is never reached: a main process that fails at every start, such as after a config error, is tried again every 5 s until it starts (kept, Mark, 2026-12-26).
   - A panic's message on the console is gone after the reboot.
   - Debian leaves `Restart=` off in PostgreSQL's cluster unit, as a restart could undo a `pg_ctlcluster stop` that bypasses systemd (as the postgres user, or with `--skip-systemctl-redirect`). A cluster stopped through systemctl (`pg_ctlcluster` as root goes through it) stays stopped.
-  - On a server built before step 0 purged apport (D-32), apport sets `fs.suid_dumpable` to 2 again at each boot, after `systemd-sysctl`, so step 7's check fails there after a reboot (D-10).
+  - On a server built before step 0 purged apport (D-32), apport sets `fs.suid_dumpable` to 2 again at each boot, after `systemd-sysctl`, so step 7's check fails there after a reboot (D-10). Such servers are rebuilt (Mark, 2026-12-26).
   - The check reads journald's config on disk (D-11): a drop-in written but not yet taken by journald passes.
   - In a container nothing panics: CI tests the restart with a kill of the main process, and the panic setting by its value.
 - **Where:** `stack/07-updates.sh`, `stack/07-updates.check.sh`, `stack/09-logs.sh`, `stack/09-logs.check.sh`, `stack/10-restart.sh`, `stack/10-restart.check.sh`, `.github/workflows/ci.yml`
