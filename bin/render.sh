@@ -111,7 +111,7 @@ fi
 helper_version=${RENDER_HELPER_VERSION:-}
 helper_sha256=${RENDER_HELPER_SHA256:-}
 if [ -n "$helper_version$helper_sha256" ]; then
-  [ -n "$helper_version" ] && [ -n "$helper_sha256" ] || { echo 'RENDER_HELPER_VERSION and RENDER_HELPER_SHA256: both or neither' >&2; exit 2; }
+  if [ -z "$helper_version" ] || [ -z "$helper_sha256" ]; then echo 'RENDER_HELPER_VERSION and RENDER_HELPER_SHA256: both or neither' >&2; exit 2; fi
   [[ $helper_version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "RENDER_HELPER_VERSION is no version: $helper_version" >&2; exit 2; }
   [[ $helper_sha256 =~ ^[0-9a-f]{64}$ ]] || { echo "RENDER_HELPER_SHA256 is no SHA-256 (64 lowercase hex): $helper_sha256" >&2; exit 2; }
   # The helper's release key, the one CI checks its release with.
