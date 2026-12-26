@@ -20,4 +20,5 @@ first-boot/07-upgrade.sh
 stack/08-real-ip.sh
 stack/08-nginx.sh
 stack/09-logs.sh
+stack/10-supervisor.sh
 stack/10-start.sh

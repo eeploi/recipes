@@ -6,6 +6,14 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+### Changed
+
+- Supervisor's programs stop with it, and it stops before the database (D-36). A new `always` step, `stack/10-supervisor.sh`, writes the drop-in `/etc/systemd/system/supervisor.service.d/eeploi.conf` and reloads systemd. A server built earlier gets it with `recipe-run`.
+  - `KillMode=mixed`: Ubuntu's `supervisor.service` stops supervisord alone (`KillMode=process`), so when systemd's stop timeout (90 s) killed supervisord, a program that ignores SIGTERM kept running, and a reboot waited another 90 s for it before the last shutdown step killed it. The stop runs as before (`supervisorctl shutdown`, SIGTERM to supervisord), and SIGKILL goes to every process left in the unit at the timeout, or as soon as supervisord has exited: a process supervisord leaves behind, such as a program's child, no longer runs on outside Supervisor. `TimeoutStopSec` stays systemd's 90 s; a program's `stopwaitsecs` still counts for `supervisorctl stop` and `restart`.
+  - `After=postgresql.service mysql.service mariadb.service`: Supervisor and the database were both ordered after the network only, so a shutdown stopped them at once. Now Supervisor stops first, and a job that is still running keeps its database while it finishes; at boot Supervisor starts after the database. A unit that isn't installed is ignored, so the one drop-in fits every database.
+  - Its check needs the drop-in byte for byte, root's and 0644, `systemctl show` to say `KillMode=mixed`, and Supervisor after each of those units the server has. The step is in the `web-server` group of the step reports (`first-boot/start.sh`).
+- CI: the always steps' container has Supervisor. A program that ignores SIGTERM, with the stop timeout cut to 5 s, is gone once `systemctl stop supervisor` ends, and outlives Ubuntu's own unit without the drop-in. Supervisor starts with none of the database units there. The server job checks, for each database, that Supervisor starts after the unit that runs it.
+
 ## 0.19.0
 
 ### Changed
