@@ -10,6 +10,7 @@
 #   these deletes the file, and sends no report: the URL isn't read yet.
 # - A failure is reported once a server: the first process that fails reports, the next doesn't. A
 #   failure deletes the values file.
+# - REPORT_URL none, and no other word but a web address (D-33).
 # The report goes to a port nothing listens on, with the file's time an hour back, so each report
 # tries once.
 set -euo pipefail
@@ -92,7 +93,8 @@ fresh; echo 'DATABASE=postgresql' >> "$conf"; stops "a key twice"
 fresh; echo 'HELPER=1' >> "$conf"; stops "a key it doesn't know"
 fresh; echo '# a comment' >> "$conf"; stops "a line that is no value"
 fresh; sed -i '/^DATABASE=/d' "$conf"; stops "a value missing"
-for bad in 'REPORT_URL=file:///etc/shadow' 'REPORT_URL=https://eeploi.example/a b' 'RECIPES_VERSION=0.13' \
+for bad in 'REPORT_URL=file:///etc/shadow' 'REPORT_URL=https://eeploi.example/a b' 'REPORT_URL=' 'REPORT_URL=None' \
+  'REPORT_URL=none ' 'REPORT_URL=nonesuch' 'RECIPES_VERSION=0.13' \
   'PROVIDER=Hetzner' 'PROVIDER=-x' 'DEPLOY_USER=root' 'DEPLOY_USER=Deploy' 'SSH_PORT=2222' 'SSH_PORT=32768' 'PHP=8' \
   'DEPLOY_KEY=command="sh" ssh-ed25519 AAAA' 'TRUSTED_IPS=203.0.113.10 *' 'TRUSTED_IPS=' 'RANGES=' \
   'RANGES=192.0.2.0/24;reboot' 'RANGES=192.0.2.0' 'RANGES=2400:CB00::/32' 'DATABASE=sqlite3' 'ADMIN_USER=Owner'; do
@@ -112,4 +114,10 @@ fresh; touch -d '-1 hour' "$conf"
 out=$(reads 'STEP=Test; false') && fail "a failing step passed"
 if grep -q '^Report: ' <<< "$out"; then echo "$out"; fail "a second failure reported again"; fi
 rm -f "$reported" "$conf"
+
+# REPORT_URL none, read as given.
+with 'REPORT_URL=none'
+out=$(reads) || { echo "$out"; fail "start.sh refused REPORT_URL none"; }
+[ "$(sed -n 1p <<< "$out")" = none ] || fail "REPORT_URL is not none"
+rm -f "$conf"
 echo "first boot: values ok"

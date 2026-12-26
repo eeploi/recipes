@@ -7,7 +7,9 @@
 # STEP in the order a first boot sets them sends the six groups, each once, in order, over IPv4;
 # with a fake eeploi that hangs on them, and with none at all, step_report returns at once and
 # prints nothing, and a report after it still gets its retries; a failing step's failure report
-# goes over IPv4. For CI.
+# goes over IPv4. With REPORT_URL none (D-33), no curl runs at all: step 11 and a failing step only
+# say there is no report, no group is marked sent, and the failure still deletes the values file.
+# For CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -97,6 +99,7 @@ run_() {
   local start=$SECONDS
   echo "$2" > "$tmp/codes"
   : > "$tmp/bodies"
+  rm -f "$tmp/curl-args" "$tmp/step-curl-args"
   out=$(PATH="$tmp/bin:$PATH" T=$tmp bash -c "
     set -euo pipefail
     REPORT_URL='$url'
@@ -192,11 +195,15 @@ got_steps() {
   echo "  got: $(tr '\n' ' ' < "$tmp/steps")"
   return 1
 }
-# none_ NAME: no step report came, and none is marked sent.
+# none_ NAME [EXIT [LINES]]: run_ exited EXIT (0) and printed LINES (none) only, no curl ran, nothing
+# came in and no group is marked sent.
 none_() {
   sleep 1
-  if [ "$rc" -ne 0 ] || [ -n "$out" ] || [ -s "$tmp/steps" ] || [ -s "$tmp/bodies" ] || [ -s "$tmp/step-reported" ]; then
-    echo "$1: exit $rc, output, a request or a group marked sent"
+  if [ "$rc" -ne "${2:-0}" ] || [ "$out" != "${3:-}" ]; then
+    echo "$1: exit $rc, not ${2:-0}, or not only the lines expected"
+    fail=1
+  elif [ -e "$tmp/curl-args" ] || [ -e "$tmp/step-curl-args" ] || [ -s "$tmp/steps" ] || [ -s "$tmp/bodies" ] || [ -e "$tmp/step-reported" ]; then
+    echo "$1: a curl ran, a request came in or a group is marked sent"
     fail=1
   else
     echo "$1: ok"
@@ -258,7 +265,6 @@ fi
 # failure report, with that step and its last line, the values file gone, within 3 seconds (the
 # failure report waits 1), over IPv4, and nothing printed but the steps' lines and the report's try.
 rm -f "$tmp/reported"
-: > "$tmp/curl-args"
 touch "$tmp/conf"
 steps_ 'step reports, a failing step' 200 "REPORTED='$tmp/reported' FIRST_BOOT_CONF='$tmp/conf'
   $traps
@@ -292,6 +298,23 @@ else
   echo 'step reports, 5 seconds at most: ok'
 fi
 rm -f "$tmp/hang"
+
+# REPORT_URL none: step 11 after a step that starts a group, then a failing step with the real
+# traps. Only the "No report" lines and the step's own print; no curl runs, nothing comes in, no
+# group is marked sent; the failure deletes the values file.
+rm -f "$tmp/step-reported" "$tmp/reported"
+: > "$tmp/steps"
+url=none run_ 'REPORT_URL none, step 11' 200 "STEP='0. Values'; step_report; wait
+  $step" || true
+none_ 'REPORT_URL none, step 11' 0 'No report: REPORT_URL is none'
+touch "$tmp/conf"
+url=none run_ 'REPORT_URL none, a failing step' 200 "REPORTED='$tmp/reported' FIRST_BOOT_CONF='$tmp/conf'
+  $traps
+  STEP='1. Packages'
+  echo 'the last line'
+  false" || true
+none_ 'REPORT_URL none, a failing step' 1 $'the last line\nNo report: REPORT_URL is none'
+[ ! -e "$tmp/conf" ] || { echo 'REPORT_URL none, a failing step: the values file is still there'; fail=1; }
 
 # A port nothing listens on: the fake eeploi's, once it is stopped.
 kill "$server"
