@@ -425,8 +425,8 @@ jobs:
           done
 
       # Each always step in markers runs twice in a fresh container of the OS with systemd running, so a
-      # step reloads a running service as on a live server (Supervisor too, from Ubuntu, for step 10's
-      # drop-in), then its check (bin/run-twice.sh), with
+      # step reloads a running service as on a live server (Supervisor and cron too, from Ubuntu, for
+      # step 10), then its check (bin/run-twice.sh), with
       # only the values the helper fills and as the helper runs it: from /, with its PATH and a
       # clean environment. A step whose second run changes /etc fails. The host's kernel modules are mounted
       # read-only, so modprobe reads a real kernel's. A step that leaves a unit failed fails, and
@@ -450,7 +450,7 @@ jobs:
           ARG OS_IMAGE
           FROM $OS_IMAGE
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
-                fail2ban nginx needrestart unattended-upgrades kmod logrotate openssl cloud-init ufw procps supervisor \
+                fail2ban nginx needrestart unattended-upgrades kmod logrotate openssl cloud-init ufw procps supervisor cron \
             && useradd -m deploy \
             && systemctl mask getty.target
           CMD ["/sbin/init"]
@@ -931,76 +931,18 @@ jobs:
             if grep -qE "^(cmp|\[ \"\$\(stat) " /tmp/check-after; then echo "the first tests are still in"; exit 1; fi
             fails "the drop-in not loaded" "cloud-init-local.service: not after apparmor.service" /tmp/check-after'
 
-      # D-36: Supervisor's programs stop with it, and it stops before the database. The check fails
-      # with another line in the drop-in, another owner, another mode, a link to the same lines, and the
-      # drop-in on disk but not loaded, where Ubuntu's own unit says KillMode=process; and, run without
-      # its first tests, with a database unit (a stand-in mariadb.service) and a drop-in without the
-      # After= line. After each, the step puts it right again, and the check passes with the stand-in.
-      # With none of the three database units there, Supervisor starts as before. Then a program that
-      # ignores SIGTERM, with the stop timeout cut to 5 s for the test: it is gone once systemctl stop
-      # supervisor ends, and without the drop-in it outlives the unit. A container can't reboot, so the
-      # second wait at a reboot is not tested here; the server job tests the order with each database.
-      - name: Supervisor, its programs stop with it
-        run: |
-          docker exec twice bash -euc '
-            dropin=/etc/systemd/system/supervisor.service.d/eeploi.conf
-            bin/render.sh --step stack/10-supervisor.sh > /tmp/step
-            bin/render.sh --check stack/10-supervisor.sh > /tmp/check
-            bash /tmp/check
-            fails() {
-              if bash "${3:-/tmp/check}" 2> /tmp/out; then echo "check passed with $1"; exit 1; fi
-              grep -qxF "$2" /tmp/out || { echo "check with $1, not: $2"; cat /tmp/out; exit 1; }
-              bash /tmp/step
-              bash /tmp/check
-            }
-            echo "TimeoutStopSec=5" >> "$dropin"; fails "a line more" "$dropin: not the drop-in step 10 writes"
-            chown nobody "$dropin"; fails "another owner" "$dropin: not a file, root'"'"'s, 0644"
-            chmod 664 "$dropin"; fails "mode 664" "$dropin: not a file, root'"'"'s, 0644"
-            mv "$dropin" /tmp/dropin; ln -s /tmp/dropin "$dropin"; fails "a link" "$dropin: not a file, root'"'"'s, 0644"
-            [ ! -L "$dropin" ] || { echo "the step left the link"; exit 1; }
-            mv "$dropin" /tmp/dropin
-            systemctl daemon-reload
-            [ "$(systemctl show -p KillMode --value supervisor.service)" = process ] || { echo "Ubuntu'"'"'s unit is not KillMode=process"; exit 1; }
-            cp -p /tmp/dropin "$dropin"
-            fails "the drop-in not loaded" "supervisor.service: KillMode process, not mixed"
-            printf "%s\n" "[Service]" "ExecStart=/bin/true" > /etc/systemd/system/mariadb.service
-            printf "%s\n" "[Service]" "KillMode=mixed" > "$dropin"
-            systemctl daemon-reload
-            sed "/^cmp /,/^\[ \"\$(stat /d" /tmp/check > /tmp/check-after
-            if grep -qE "^(cmp|\[ \"\$\(stat) " /tmp/check-after; then echo "the first tests are still in"; exit 1; fi
-            fails "no After= line" "supervisor.service: not after mariadb.service" /tmp/check-after
-            rm /etc/systemd/system/mariadb.service
-            systemctl daemon-reload
-            for unit in postgresql.service mysql.service mariadb.service; do
-              [ "$(systemctl show -p LoadState --value "$unit")" = not-found ] || { echo "$unit is there"; exit 1; }
-            done
-
-            printf "%s\n" "#!/bin/sh" "trap \"\" TERM" "exec sleep 86400" > /usr/local/bin/stubborn
-            chmod 755 /usr/local/bin/stubborn
-            printf "%s\n" "[program:stubborn]" "command=/usr/local/bin/stubborn" "stopwaitsecs=600" > /etc/supervisor/conf.d/stubborn.conf
-            printf "%s\n" "[Service]" "TimeoutStopSec=5" > /etc/systemd/system/supervisor.service.d/zz-test.conf
-            systemctl daemon-reload
-            stop() {
-              systemctl restart supervisor
-              for _ in $(seq 30); do supervisorctl status stubborn | grep -q RUNNING && break; sleep 1; done
-              supervisorctl status stubborn | grep -q RUNNING || { supervisorctl status; exit 1; }
-              start=$SECONDS
-              systemctl stop supervisor
-              took=$((SECONDS - start))
-              echo "stopped in $took s, KillMode $(systemctl show -p KillMode --value supervisor.service)"
-              [ "$took" -lt 30 ] || { echo "the stop took longer than 30 s"; exit 1; }
-            }
-            stop
-            if pgrep -fx "sleep 86400"; then echo "the program outlived the unit with the drop-in"; exit 1; fi
-            rm "$dropin"
-            systemctl daemon-reload
-            stop
-            pgrep -fx "sleep 86400" || { echo "the program stopped with Ubuntu'"'"'s own unit: the test proves nothing"; exit 1; }
-            pkill -KILL -fx "sleep 86400"
-            rm /usr/local/bin/stubborn /etc/supervisor/conf.d/stubborn.conf /etc/systemd/system/supervisor.service.d/zz-test.conf
-            bash /tmp/step
-            systemctl start supervisor
-            bash /tmp/check'
+      # Step 10's stop order (D-36: Supervisor's drop-in; D-37: the rest; bin/test-stop-order.sh). The
+      # check fails without each line of each file step 10 writes, and the step puts it right again;
+      # with none of the three database units there, Supervisor starts. Then one stop of cron, the
+      # wait, Supervisor and nginx, as a shutdown does it, with the limits cut for the test: a task
+      # cron started holds the stop until it ends, while Supervisor runs and nginx answers; a program
+      # that ignores SIGTERM is killed at Supervisor's limit, while nginx still answers; nginx stops
+      # after Supervisor; a task longer than the wait's limit holds it that long only. Without
+      # Supervisor's drop-in, the program outlives Ubuntu's own unit. A container can't reboot, so
+      # the last shutdown step is not tested here; the server job tests the order with each database
+      # and PHP-FPM.
+      - name: the stop order
+        run: docker exec twice bin/test-stop-order.sh
 
       # Every check runs on its own, as the helper runs it, and leaves /etc, fail2ban and nginx as
       # they were, passing or not (bin/checks-read-only.sh). A failing check stops at its failing
@@ -1161,7 +1103,7 @@ jobs:
           ARG OS_IMAGE
           FROM $OS_IMAGE
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
-                openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init curl minisign
+                openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init curl minisign cron
           CMD ["/sbin/init"]
           DOCKERFILE
           # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
@@ -1745,8 +1687,7 @@ jobs:
       # (unix_socket, auth_socket), PostgreSQL's postgres by peer; and MySQL on 127.0.0.1 only
       # (classic and X protocol). Step 1's check holds each major. The image's policy-rc.d kept
       # the package from starting its server, as a server's install and boot do: it is enabled,
-      # and starts here. D-36: the unit that runs it is one Supervisor starts after (PostgreSQL's
-      # cluster through postgresql.service), so Supervisor stops first.
+      # and starts here.
       - name: server, the database
         run: |
           docker exec server bash -euc '
@@ -1757,8 +1698,6 @@ jobs:
             esac
             systemctl is-enabled "$enabled"
             systemctl start "$unit"
-            systemctl list-dependencies --after --all --plain --no-pager supervisor.service | awk "{ print \$NF }" | grep -qxF "$unit.service" \
-              || { echo "supervisor.service: not after $unit.service"; exit 1; }
             case "$RENDER_DATABASE" in
               mariadb-server)
                 mariadb -N -e "SELECT VERSION()" ;;
@@ -1772,6 +1711,51 @@ jobs:
               postgresql)
                 runuser -u postgres -- psql -tAc "SHOW server_version" ;;
             esac'
+
+      # The stop order (D-36: Supervisor; D-37: the rest) with each database and PHP-FPM, shown in
+      # systemctl list-dependencies --after and --before for cron, the wait, Supervisor, nginx and
+      # PHP-FPM.
+      # Each pair in both lists: cron after the wait, the wait after Supervisor, Supervisor after
+      # nginx and PHP-FPM, and Supervisor, nginx and PHP-FPM after the unit that runs the database
+      # (PostgreSQL's cluster through postgresql.service); so each stops before the next. A boot has
+      # no ordering cycle: systemd-analyze verify, which builds multi-user.target's start as a boot
+      # does, finds none, and finds the one a test drop-in makes (cron before nginx).
+      - name: server, the stop order
+        run: |
+          docker exec server bash -euc '
+            case "$RENDER_DATABASE" in
+              mariadb-server) db=mariadb ;;
+              mysql-server) db=mysql ;;
+              postgresql) db=postgresql@18-main ;;
+            esac
+            fpm=php$RENDER_PHP-fpm
+            for unit in cron eeploi-cron-wait supervisor nginx "$fpm"; do
+              for way in after before; do
+                echo "== $unit.service, --$way"
+                systemctl list-dependencies --"$way" --plain --no-pager "$unit.service"
+              done
+            done
+            list() { systemctl list-dependencies --"$1" --all --plain --no-pager "$2.service" | awk "{ print \$NF }"; }
+            ordered() {
+              if list after "$1" | grep -qxF "$2.service" && list before "$2" | grep -qxF "$1.service"; then return; fi
+              echo "$1.service: not after $2.service"
+              exit 1
+            }
+            ordered cron eeploi-cron-wait
+            ordered eeploi-cron-wait supervisor
+            ordered supervisor nginx
+            ordered supervisor "$fpm"
+            for unit in supervisor nginx "$fpm"; do ordered "$unit" "$db"; done
+            cycles() { systemd-analyze verify --man=no /usr/lib/systemd/system/multi-user.target 2>&1 | grep -iE "ordering cycle|order is cyclic" || true; }
+            found=$(cycles)
+            [ -z "$found" ] || { echo "$found"; exit 1; }
+            mkdir /etc/systemd/system/cron.service.d
+            printf "%s\n" "[Unit]" "Before=nginx.service" > /etc/systemd/system/cron.service.d/zz-test.conf
+            found=$(cycles)
+            rm -r /etc/systemd/system/cron.service.d
+            [ -n "$found" ] || { echo "systemd-analyze verify found no cycle with cron before nginx: the test proves nothing"; exit 1; }
+            echo "with cron before nginx:"
+            echo "$found"'
 
       # D-8: Lynis, last, on the server as the steps and recipe-run left it: a report to find what we
       # missed, never a gate. Ubuntu's own package, so nothing from Lynis is copied here. The

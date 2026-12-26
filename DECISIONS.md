@@ -350,7 +350,7 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
 
 - **Kind:** decision
 - **Decided:** 2026-12-26, #122
-- **What:** step 10 (`stack/10-supervisor.sh`, an `always` step) writes a systemd drop-in, `/etc/systemd/system/supervisor.service.d/eeploi.conf`, and reloads systemd:
+- **What:** step 10 (`stack/10-stop-order.sh`, an `always` step; was `stack/10-supervisor.sh` before any release) writes a systemd drop-in, `/etc/systemd/system/supervisor.service.d/eeploi.conf`, and reloads systemd:
   - `[Service]` `KillMode=mixed`: a stop runs as before, `supervisorctl shutdown`, then SIGTERM to supervisord alone, which stops its programs; at systemd's stop timeout, or as soon as supervisord has exited, SIGKILL goes to every process left in the unit (systemd.kill(5)), not to supervisord alone as with Ubuntu's `KillMode=process`. `TimeoutStopSec` stays systemd's 90 s.
   - `[Unit]` `After=postgresql.service mysql.service mariadb.service`: Supervisor starts after the database's unit and, at a shutdown, stops before it. An `After=` on a unit that isn't installed is ignored, so one drop-in fits every database. PostgreSQL's cluster unit (`postgresql@18-main`) comes before `postgresql.service`, so the order reaches it; MariaDB's `mysql.service`, where it is there, is `mariadb.service`.
   - Its check needs the drop-in byte for byte, root's and 0644, `systemctl show` to say `KillMode=mixed`, and Supervisor after each of those units the server has.
@@ -361,4 +361,30 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - A shutdown stops the database only once Supervisor has stopped, so it can take up to the database's own stop time longer. `After=` is an order only: Supervisor still starts when the database doesn't.
   - A database under another unit name, such as one the owner installs, is not in the order.
   - A container can't reboot: CI tests the stop with a short timeout, and the order with each database's own unit; the proof of the reboot is the next real one.
-- **Where:** `stack/10-supervisor.sh`, `stack/10-supervisor.check.sh`, `.github/workflows/ci.yml`
+- **Where:** `stack/10-stop-order.sh`, `stack/10-stop-order.check.sh`, `bin/test-stop-order.sh`, `.github/workflows/ci.yml`
+- **Changed on 2026-12-26 (#124), in the same release:** `TimeoutStopSec=300` in the drop-in (D-37): a program gets 5 minutes at `systemctl stop supervisor` and at a reboot, then SIGKILL (was: systemd's 90 s), so a program's `stopwaitsecs` up to 300 s counts for supervisord itself too. The check also needs `systemctl show` to say 5 minutes. The step is the stop order's (D-37).
+
+## D-37: At a shutdown, running work finishes first and the site stops last
+
+- **Kind:** decision
+- **Decided:** 2026-12-26, #124
+- **What:** step 10 (`stack/10-stop-order.sh`, an `always` step) orders the units so a shutdown stops them in the reverse of the boot order, whatever starts it (`reboot` on the command line, the provider's console, an unattended reboot):
+  1. cron, so no new task starts. Ubuntu's `cron.service` stops cron alone (`KillMode=process`): a task it started runs on in its control group.
+  2. `eeploi-cron-wait.service`, a unit of eeploi's own (`/etc/systemd/system/eeploi-cron-wait.service`, enabled and started; `Type=oneshot`, `RemainAfterExit=yes`, `After=supervisor.service`, `Before=cron.service`): its stop waits until nothing is left in cron's control group (`/sys/fs/cgroup/system.slice/cron.service`, `populated 0`), at most 5 minutes (`TimeoutStopSec=300`). The workers and the site still run. A stop while cron runs ends at once, as cron itself would be in that group.
+  3. Supervisor, its programs at most 5 minutes (`TimeoutStopSec=300` in D-36's drop-in), then SIGKILL (D-36).
+  4. nginx and each PHP-FPM installed, so the site keeps serving until here: a drop-in for each (`/etc/systemd/system/nginx.service.d/eeploi.conf`, `/etc/systemd/system/php8.5-fpm.service.d/eeploi.conf` and the like), `Before=supervisor.service` and `After=postgresql.service mysql.service mariadb.service`.
+  5. Each site's Redis (the helper's `eeploi-redis@` units, `Before=supervisor.service`, which the helper writes) and the database.
+
+  At boot: the database, then nginx and PHP-FPM (and each site's Redis), then Supervisor, then cron, so the scheduler runs only once the rest is up. Every order is `After=` or `Before=`, an order only: a unit that fails or isn't installed holds up nothing. The check needs each file byte for byte, root's and 0644, the wait enabled and active, and `systemctl show` to give each order and both 5-minute limits.
+- **Why:** a reboot cut off a scheduled task or a queue job that was running, and the site went down at the very start of the shutdown. A task outlived cron's stop and was killed at the last shutdown step, after Redis and the database had gone.
+- **Accepted:**
+  - A shutdown takes up to 10 minutes longer (5 for the tasks, then 5 for the workers), and only while something runs: an idle server waits for nothing.
+  - A job a visitor queues during the wait stays in the queue and runs after the boot.
+  - Anything longer than 5 minutes is still cut off: a task at the last shutdown step, after the database has stopped; a worker by SIGKILL. Only a shutdown that systemd runs waits: a forced power-off or reset doesn't.
+  - A site's Redis and PHP-FPM aren't ordered against each other, so they stop together at the end.
+  - At boot, cron starts only once the database, nginx, PHP-FPM and Supervisor have started, so the first scheduler run can come later.
+  - A PHP-FPM installed after step 10 ran gets its drop-in at the next run of the step; until then it is not in the order, and step 10's check fails on it.
+  - The wait reads cron's control group at its fixed place, as Ubuntu's `cron.service` runs it (cgroup v2, `system.slice`).
+  - The wait, stopped by hand, doesn't wait at the next shutdown, until the next boot starts it again; step 10's check fails meanwhile.
+  - A container can't reboot: CI tests the order in one stop transaction with the limits cut, and the order and the lack of cycles with each database's own units; the proof of the reboot is the next real one.
+- **Where:** `stack/10-stop-order.sh`, `stack/10-stop-order.check.sh`, `bin/test-stop-order.sh`, `.github/workflows/ci.yml`
