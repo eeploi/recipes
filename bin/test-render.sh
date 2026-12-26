@@ -36,7 +36,7 @@ RENDER_RECIPES_VERSION=0.20.0 RENDER_PROVIDER=hetzner RENDER_HELPER_VERSION=$ver
   RENDER_ADMIN_KEY=$key bin/render.sh --bootstrap > "$tmp/real"
 diff <(sed -e 's/^RECIPES_VERSION=.*/RECIPES_VERSION=0.20.0/' -e 's/^PROVIDER=.*/PROVIDER=hetzner/' -e "s|^ADMIN_KEY=.*|ADMIN_KEY=$key|" "$tmp/example.conf") \
   <(conf "$tmp/real") || fail "first-boot.conf is not the example's with the values given"
-last=$(($(grep -nxF '[ ! -L /usr/local/sbin/eeploi-helper ] || { echo '\''/usr/local/sbin/eeploi-helper is a link, nothing changed'\'' >&2; exit 1; }' "$tmp/real" | cut -d: -f1) - 1))
+last=$((first + $(wc -l < "$tmp/real") - $(wc -l < "$tmp/example")))
 sed -n "${first},${last}p" "$tmp/real" > "$tmp/download"
 grep -qF "/releases/download/v$version/" "$tmp/download" || fail "the download is not helper $version's"
 grep -qxF "echo '$HELPER_SHA256  /root/eeploi-helper-download/eeploi-helper' | sha256sum -c --quiet - \\" "$tmp/download" \
@@ -54,6 +54,7 @@ refused() {
   echo "refused: $why"
 }
 refused 'RENDER_PROVIDER is not in providers: example' RENDER_PROVIDER=example
+refused 'RENDER_PROVIDER is not in providers: hetzner' RENDER_PROVIDER=$'hetzner\nADMIN_USER=root'
 refused 'RENDER_RECIPES_VERSION is no version first-boot.conf takes: v0.20.0' RENDER_RECIPES_VERSION=v0.20.0
 refused 'RENDER_HELPER_VERSION and RENDER_HELPER_SHA256: both or neither' RENDER_HELPER_VERSION="$version"
 refused 'RENDER_HELPER_VERSION and RENDER_HELPER_SHA256: both or neither' RENDER_HELPER_SHA256="$HELPER_SHA256"
@@ -68,7 +69,8 @@ bash -euo pipefail "$tmp/download" || fail "helper $version's download failed"
 [ "$(stat -c '%U %a' /root/eeploi-helper-download)" = 'root 700' ] || fail '/root/eeploi-helper-download is not root'\''s, 0700'
 grep -qxF "VERSION='$version'" /root/eeploi-helper-download/eeploi-helper || fail "the download is not helper $version"
 echo "downloaded: helper $version, signature and SHA-256 checked"
-sed "s/$HELPER_SHA256/$(printf '%064d' 0)/" "$tmp/download" > "$tmp/download-other"
+# Only its SHA-256 check, on the file the download left.
+sed -n -e "s/$HELPER_SHA256/$(printf '%064d' 0)/" -e '/sha256sum -c/,$p' "$tmp/download" > "$tmp/download-other"
 if out=$(bash -euo pipefail "$tmp/download-other" 2>&1); then fail 'the download took another SHA-256'; fi
 grep -qxF "eeploi-helper $version is not the release eeploi expects (SHA-256), nothing changed" <<< "$out" || { echo "$out"; fail 'another SHA-256 did not stop the download with its message'; }
 echo 'refused: another SHA-256'

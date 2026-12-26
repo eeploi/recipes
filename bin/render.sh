@@ -24,8 +24,8 @@
 # For a real server's test, each of these sets one more: RENDER_RECIPES_VERSION the release the
 # helper runs, RENDER_PROVIDER the provider (one of providers), RENDER_HELPER_VERSION with
 # RENDER_HELPER_SHA256 the helper's download as eeploi renders it, and RENDER_ADMIN_KEY the admin
-# user's key. Without them, the output is as before. {version}
-# is the OS folder's VERSION_ID, as the helper fills it from os-release.
+# user's key. Without them, the output is as before.
+# {version} is the OS folder's VERSION_ID, as the helper fills it from os-release.
 # The user data gets the first boot's values as eeploi gives them: the whole first-boot.conf as one
 # base64 string ({values}).
 # Usage: bin/render.sh [--bootstrap | --release-step FILE | --step FILE | --checks | --check FILE]
@@ -58,19 +58,37 @@ admin_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIEmC/f+J4ZMdKp4Jy37bThWozo62Xuw9
 admin_hash='$6$exampleexample$Ox2TRf0.q3KVDMIFVBE4dniCf5I4OV7qOoQtxlUuWEQJD/CxHjmmU0LqZ8BY.ytqoNvVpOQc.zPxLujzP4ut6/'
 [ "${RENDER_ADMIN:-}" != none ] || admin_user='' admin_key='' admin_hash=''
 
-# The values for a real server's test, each checked by the rule the server reads it with.
+# The values for a real server's test, each checked by the rule the server checks it with, read
+# from the file that holds it.
+# server_rule FILE SCRIPT: the one line sed -n SCRIPT prints from FILE; none, or more, is an error.
+server_rule() {
+  local rule
+  rule=$(sed -n "$2" "$1")
+  if [ -z "$rule" ] || [ "$(wc -l <<< "$rule")" -ne 1 ]; then echo "$1: not one rule where bin/render.sh reads it" >&2; return 1; fi
+  printf '%s\n' "$rule"
+}
+# matches VALUE RULE: the whole value matches, byte by byte, as on the server.
+matches() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
 recipes_version=${RENDER_RECIPES_VERSION:-99.0.0}
-[[ $recipes_version =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,5})$ ]] || { echo "RENDER_RECIPES_VERSION is no version first-boot.conf takes: $recipes_version" >&2; exit 2; }
+if [ -n "${RENDER_RECIPES_VERSION:-}" ]; then
+  rule=$(server_rule first-boot/start.sh 's/^RECIPES_VERSION //p') || exit 2
+  matches "$recipes_version" "$rule" || { echo "RENDER_RECIPES_VERSION is no version first-boot.conf takes: $recipes_version" >&2; exit 2; }
+fi
 provider=${RENDER_PROVIDER:-example}
 if [ -n "${RENDER_PROVIDER:-}" ]; then
+  rule=$(server_rule first-boot/start.sh 's/^PROVIDER //p') || exit 2
   providers=$(providers_list providers) || { echo "providers: $providers" >&2; exit 2; }
-  grep -qxF -- "$provider" <<< "$providers" || { echo "RENDER_PROVIDER is not in providers: $provider" >&2; exit 2; }
+  if ! matches "$provider" "$rule" || ! grep -qxF -- "$provider" <<< "$providers"; then
+    echo "RENDER_PROVIDER is not in providers: $provider" >&2
+    exit 2
+  fi
 fi
 if [ -n "${RENDER_ADMIN_KEY:-}" ]; then
   [ "${RENDER_ADMIN:-}" != none ] || { echo 'RENDER_ADMIN_KEY with RENDER_ADMIN=none' >&2; exit 2; }
-  # Step 4's rule (first-boot/04-admin-user.sh): one key line, its type first, no options.
-  LC_ALL=C grep -qxE '[a-z0-9-]+ [A-Za-z0-9+/]+={0,2}( [!-~]+)*' <<< "$RENDER_ADMIN_KEY" && [ "$(wc -l <<< "$RENDER_ADMIN_KEY")" -eq 1 ] \
-    || { echo 'RENDER_ADMIN_KEY is no public key line without options' >&2; exit 2; }
+  # Step 4's own: one key line, its type first, no options.
+  # shellcheck disable=SC2016 # the $ is in a sed script
+  rule=$(server_rule first-boot/04-admin-user.sh 's/^ *\[\[ \$admin_key =~ \(.*\) \]\] || admin_fail .*/\1/p') || exit 2
+  matches "$RENDER_ADMIN_KEY" "$rule" || { echo 'RENDER_ADMIN_KEY is no public key line without options' >&2; exit 2; }
   admin_key=$RENDER_ADMIN_KEY
 fi
 helper_version=${RENDER_HELPER_VERSION:-}
@@ -105,6 +123,8 @@ echo '$helper_sha256  $dir/eeploi-helper' | sha256sum -c --quiet - \\
   || { echo "eeploi-helper $helper_version is not the release eeploi expects (SHA-256), nothing changed" >&2; exit 1; }
 DOWNLOAD
 }
+download=''
+[ -z "$helper_version" ] || download=$(helper_download)
 
 # The first boot's values file, as eeploi writes it: one KEY=value a line.
 first_boot_conf() {
@@ -128,11 +148,9 @@ render() {
   local out
   if [ "$helper_only" -eq 1 ]; then
     out=$(sed -E -e "$helper_values" "$1")
-  elif [ -n "$helper_version" ]; then
-    out=$(DOWNLOAD=$(helper_download) awk '$0 == "{helper_download}" { print ENVIRON["DOWNLOAD"]; next } { print }' "$1" \
-      | sed -E -e 's/^\{[a-z_]+\}$//' -e "$helper_values" -e "s|\\{values\\}|$values_b64|g")
   else
-    out=$(sed -E -e 's/^\{[a-z_]+\}$//' -e "$helper_values" -e "s|\\{values\\}|$values_b64|g" "$1")
+    out=$(DOWNLOAD=$download awk '$0 == "{helper_download}" { $0 = ENVIRON["DOWNLOAD"] } 1' "$1" \
+      | sed -E -e 's/^\{[a-z_]+\}$//' -e "$helper_values" -e "s|\\{values\\}|$values_b64|g")
   fi
   printf '%s\n' "$out"
   # A {name} left over is a value this script doesn't know. ${name} and $x{name} are bash.
