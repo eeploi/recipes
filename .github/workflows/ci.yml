@@ -905,12 +905,13 @@ jobs:
       # version 9999, as the real base-files breaks an older ubuntu-server.
       # ubuntu-server depends on apport and multipath-tools, and on ci-tool; it recommends ci-rec and
       # a package not there. ubuntu-server-minimal depends on ci-base (by version, or ci-other), snapd,
-      # multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides. apport-core-dump-handler depends on apport, which depends on ci-own-a;
-      # udisks2, multipath-tools and snapd depend on ci-own-b. Every ci- package and every target was
-      # installed as a dependency. Step 0 marks ci-tool, ci-rec, ci-base and ci-tick as installed by hand, so
-      # they stay, and purges the two metapackages, the five targets, then ci-own-a and ci-own-b, each
-      # with a line: apt has nothing more to autoremove than before. A run again purges and keeps
-      # nothing, and the check passes; it fails with snapd back.
+      # multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides.
+      # apport-core-dump-handler depends on apport, which depends on ci-own-a; udisks2,
+      # multipath-tools and snapd depend on ci-own-b. Every ci- package and every target but
+      # apport-core-dump-handler was installed as a dependency. Step 0 marks ci-tool, ci-rec, ci-base
+      # and ci-tick as installed by hand, so they stay, and purges the two metapackages, the five
+      # targets, then ci-own-a and ci-own-b, each with a line: apt has nothing more to autoremove than
+      # before. A run again purges and keeps nothing, and the check passes; it fails with snapd back.
       - name: clean baseline, the server metapackages
         run: |
           docker exec twice bash -euc '
@@ -1049,7 +1050,9 @@ jobs:
             [ "$(systemctl show -p NRestarts --value nginx.service)" -ge 1 ]
             mv "$dropin" /tmp/dropin
             systemctl daemon-reload
-            if killed; then echo "nginx ran again with Ubuntu'"'"'s own unit: the test proves nothing"; exit 1; fi
+            kill -KILL "$(systemctl show -p MainPID --value nginx.service)"
+            sleep 8
+            if systemctl is-active --quiet nginx; then echo "nginx ran again with Ubuntu'"'"'s own unit: the test proves nothing"; exit 1; fi
             systemctl reset-failed nginx
             mv /tmp/dropin "$dropin"
             systemctl daemon-reload
@@ -1060,7 +1063,6 @@ jobs:
             systemctl daemon-reload
             systemctl enable --quiet mariadb.service
             systemctl start postgresql@18-ci.service
-            systemctl list-unit-files --no-legend mysql.service mariadb.service postgresql@.service || true
             bash /tmp/step
             for unit in mariadb.service postgresql@.service; do
               cmp "/etc/systemd/system/$unit.d/eeploi-restart.conf" "$dropin"
@@ -1285,8 +1287,9 @@ jobs:
       # A fresh container of the OS with what a cloud image brings that the steps use: systemd, SSH, sudo,
       # logrotate, cloud-init; and what the clean baseline purges (D-32): ubuntu-server, with apport
       # and multipath-tools, and udisks2, with apport running as on a server (a container skips it),
-      # so core dumps pipe to apport. Before the first boot: a user of the image's own in sudo, which the
-      # clean baseline deletes (first-boot/00-image.sh, D-32); the deploy user with CI's key; and the
+      # so core dumps pipe to apport; the image's policy-rc.d, which holds back every service start and
+      # stop a package asks for, lets apport's stop through, as a server has none. Before the first
+      # boot: a user of the image's own in sudo, which the clean baseline deletes (first-boot/00-image.sh, D-32); the deploy user with CI's key; and the
       # helper where the user data's download leaves it, as {helper_download} is eeploi's to render.
       # The release built above, served over HTTPS on localhost with a certificate the server trusts.
       # Then the user data as eeploi renders it, with the matrix's database, without an admin user
@@ -1307,7 +1310,9 @@ jobs:
                 openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init curl minisign cron
           RUN DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ubuntu-server udisks2 apport-core-dump-handler \
             && mkdir -p /etc/systemd/system/apport.service.d \
-            && printf '[Unit]\nConditionVirtualization=\n' > /etc/systemd/system/apport.service.d/ci.conf
+            && printf '[Unit]\nConditionVirtualization=\n' > /etc/systemd/system/apport.service.d/ci.conf \
+            && printf '#!/bin/sh\ncase " $* " in *" apport"*" stop "*) exit 0 ;; esac\nexit 101\n' > /usr/sbin/policy-rc.d \
+            && chmod 755 /usr/sbin/policy-rc.d
           CMD ["/sbin/init"]
           DOCKERFILE
           # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
@@ -1978,9 +1983,9 @@ jobs:
             [ "$(cat /proc/sys/kernel/core_pattern)" = core ]
             [ "$(cat /proc/sys/fs/suid_dumpable)" = 0 ]
             case "$RENDER_DATABASE" in
-              mariadb-server) unit=mariadb ;;
-              mysql-server) unit=mysql ;;
-              postgresql) unit=postgresql@18-main ;;
+              mariadb-server) unit=mariadb sql="mariadb -N -e" ;;
+              mysql-server) unit=mysql sql="mysql -N -e" ;;
+              postgresql) unit=postgresql@18-main sql="runuser -u postgres -- psql -tAc" ;;
             esac
             fpm=php$RENDER_PHP-fpm.service
             fragment=$(systemctl show -p FragmentPath --value "$fpm")
@@ -1996,11 +2001,7 @@ jobs:
             done
             systemctl is-active --quiet "$unit" || { systemctl status --no-pager "$unit" || true; echo "$unit is not running 60 s after its kill"; exit 1; }
             [ "$(systemctl show -p NRestarts --value "$unit")" -ge 1 ]
-            case "$RENDER_DATABASE" in
-              mariadb-server) mariadb -N -e "SELECT 1" ;;
-              mysql-server) mysql -N -e "SELECT 1" ;;
-              postgresql) runuser -u postgres -- psql -tAc "SELECT 1" ;;
-            esac'
+            $sql "SELECT 1"'
 
       # D-8: Lynis, last, on the server as the steps and recipe-run left it: a report to find what we
       # missed, never a gate. Ubuntu's own package, so nothing from Lynis is copied here. The
