@@ -76,6 +76,9 @@ if [ -n "$apport" ]; then
   [ "$apport" = masked ] || { echo "apport.service: $apport, not masked" >&2; exit 1; }
   ! systemctl is-active --quiet apport.service || { echo "apport.service is active" >&2; exit 1; }
 fi
+# D-38: core dumps don't pipe to apport, after a reboot too.
+core_pattern=$(cat /proc/sys/kernel/core_pattern)
+case $core_pattern in '|'*apport*) echo "core_pattern pipes to apport: $core_pattern" >&2; exit 1 ;; esac
 # Ctrl+Alt+Del restarts nothing: the target is masked, and a burst of presses does nothing now; the
 # drop-in has the line for the next boot.
 [ "$(systemctl is-enabled ctrl-alt-del.target 2>/dev/null)" = masked ] \
