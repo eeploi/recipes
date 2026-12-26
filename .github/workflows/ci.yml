@@ -1101,8 +1101,8 @@ jobs:
             bash /tmp/step
             [ "$(pid)" != "$before" ] || { echo "journald did not restart for a new drop-in"; exit 1; }
             sleep 1
-            journalctl --no-pager -b -u systemd-journald.service | grep -E "Journal .* max 500\.0M" \
-              || { journalctl --no-pager -b -u systemd-journald.service | tail -n 20; echo "journald does not say max 500.0M"; exit 1; }
+            journalctl --no-pager -b -u systemd-journald.service | grep -E "System Journal .* max 500M," \
+              || { journalctl --no-pager -b -u systemd-journald.service | tail -n 20; echo "journald does not say max 500M"; exit 1; }
             before=$(pid)
             bash /tmp/step
             [ "$(pid)" = "$before" ] || { echo "journald restarted for the same drop-in"; exit 1; }
