@@ -17,7 +17,7 @@ concurrency:
 # D-9: the one helper release CI reads, with the helper's release key (key id A2C97024AB6219A8),
 # pinned here, not read next to the release.
 env:
-  HELPER_TAG: v1.6.0
+  HELPER_TAG: v1.7.1
   HELPER_PUBKEY: RWSoGWKrJHDJoknVaEcX3dz5ew9zWZPqae2Qn2d3M+SGxNBT99NZGiLA
 
 jobs:
@@ -450,6 +450,9 @@ jobs:
       # failed, during whichever step runs then. A container has no console to log in on.
       - name: always steps, twice, then their checks
         run: |
+          # core_pattern is the runner's kernel's, not the container's: the kernel's own, as a server's
+          # after step 7, so no pipe to the runner's own apport fails step 7's check in this job.
+          sudo sysctl -qw kernel.core_pattern=core
           docker build --build-arg OS_IMAGE -t twice - <<'DOCKERFILE'
           ARG OS_IMAGE
           FROM $OS_IMAGE
@@ -874,7 +877,7 @@ jobs:
             bash /tmp/step > /tmp/out
             expected="Purged ci-left-b, left behind by step 0'"'"'s purges
           Purged ci-left-a, left behind by step 0'"'"'s purges
-          Kept ci-left-c: its purge would take other packages"
+          Kept ci-left-c: the purge would take or install other packages"
             [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "$expected" ] || { cat /tmp/out; echo "not the lines expected"; exit 1; }
             for pkg in droplet-agent ci-left-b ci-left-a; do if installed $pkg; then echo "$pkg is installed"; exit 1; fi; done
             for pkg in ci-left-c ci-old; do installed $pkg || { echo "$pkg is gone"; exit 1; }; done
@@ -959,8 +962,86 @@ jobs:
             bash /tmp/check
             dpkg -i /tmp/debs/snapd.deb /tmp/debs/ci-own-b.deb > /dev/null
             if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with snapd back"; exit 1; fi
-            grep -qxF "snapd is installed" /tmp/out || { cat /tmp/out; echo "the check failed on another line with snapd back"; exit 1; }
+            grep -qxF "installed, and could go alone: snapd" /tmp/out || { cat /tmp/out; echo "the check failed on another line with snapd back"; exit 1; }
             dpkg --purge snapd ci-own-b ci-tool ci-rec ci-base ci-tick > /dev/null
+            bash /tmp/check
+            rm -r /tmp/debs'
+
+      # D-32: a purge that would install another package doesn't go alone, and apport and its handler
+      # go in one purge, with nothing installed. ci-dump is in a package source of CI's own, not
+      # installed. ci-held, installed by hand, depends on modemmanager or ci-dump, so modemmanager's
+      # purge would install ci-dump: step 0 keeps it, with a line, also when run again. apport
+      # depends on its handler or ci-dump, and the handler on apport, so the handler's purge alone
+      # would install ci-dump or take apport: step 0 purges both, and ci-dump was never installed.
+      # The check passes with modemmanager kept.
+      - name: clean baseline, a purge that would install another package
+        run: |
+          docker exec twice bash -euc '
+            stand_in() {
+              mkdir -p /tmp/debs/$1/DEBIAN
+              printf "Package: %s\nVersion: 9999\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: a stand-in\n" $1 > /tmp/debs/$1/DEBIAN/control
+              if [ -n "${2:-}" ]; then echo "Depends: $2" >> /tmp/debs/$1/DEBIAN/control; fi
+              dpkg-deb -b --root-owner-group /tmp/debs/$1 /tmp/debs/$1.deb > /dev/null
+            }
+            stand_in modemmanager
+            stand_in ci-held "modemmanager | ci-dump"
+            stand_in apport "apport-core-dump-handler | ci-dump"
+            stand_in apport-core-dump-handler apport
+            stand_in ci-dump
+            mkdir /tmp/repo
+            mv /tmp/debs/ci-dump.deb /tmp/repo/
+            { dpkg-deb -f /tmp/repo/ci-dump.deb
+              printf "Filename: ./ci-dump.deb\nSize: %s\nSHA256: %s\n\n" "$(stat -c %s /tmp/repo/ci-dump.deb)" "$(sha256sum /tmp/repo/ci-dump.deb | cut -d " " -f 1)"
+            } > /tmp/repo/Packages
+            echo "deb [trusted=yes] file:/tmp/repo ./" > /etc/apt/sources.list.d/ci-repo.list
+            apt-get update -q -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ci-repo.list -o Dir::Etc::sourceparts=- \
+              -o APT::Get::List-Cleanup=0 > /dev/null
+            dpkg -i /tmp/debs/*.deb > /dev/null
+            apt-mark auto apport > /dev/null
+            installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
+            apt-get -s purge modemmanager > /tmp/sim
+            grep -q "^Inst ci-dump " /tmp/sim && [ "$(awk "\$1 == \"Purg\" { print \$2 }" /tmp/sim)" = modemmanager ] \
+              || { cat /tmp/sim; echo "the purge of modemmanager would not install ci-dump: the test proves nothing"; exit 1; }
+            apt-get -s purge apport-core-dump-handler > /tmp/sim
+            grep -qE "^(Inst ci-dump|Purg apport) " /tmp/sim || { cat /tmp/sim; echo "the handler goes alone: the test proves nothing"; exit 1; }
+            wc -l < /var/log/dpkg.log > /tmp/dpkg-lines
+            bin/render.sh --step first-boot/00-image.sh > /tmp/step
+            bin/render.sh --check first-boot/00-image.sh > /tmp/check
+            bash /tmp/step > /tmp/out
+            expected="Kept modemmanager: the purge would take or install other packages"
+            [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "$expected" ] || { cat /tmp/out; echo "not the lines expected"; exit 1; }
+            installed modemmanager || { echo "modemmanager is gone"; exit 1; }
+            for pkg in apport-core-dump-handler apport ci-dump; do if installed $pkg; then echo "$pkg is installed"; exit 1; fi; done
+            if tail -n +"$(( $(cat /tmp/dpkg-lines) + 1 ))" /var/log/dpkg.log | grep " install ci-dump"; then echo "ci-dump was installed"; exit 1; fi
+            bash /tmp/check
+            bash /tmp/step > /tmp/out
+            [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "$expected" ] || { cat /tmp/out; echo "not the lines expected, run again"; exit 1; }
+            dpkg --purge ci-held modemmanager > /dev/null
+            rm -f /etc/apt/sources.list.d/ci-repo.list /var/lib/apt/lists/*_tmp_repo_*
+            rm -r /tmp/debs /tmp/repo'
+
+      # D-32: a server metapackage with nothing found to keep stays, with a line, and the check fails
+      # on it: a stand-in ubuntu-server-minimal that depends on and recommends nothing.
+      - name: clean baseline, a metapackage with nothing to keep
+        run: |
+          docker exec twice bash -euc '
+            stand_in() {
+              mkdir -p /tmp/debs/$1/DEBIAN
+              printf "Package: %s\nVersion: 9999\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: a stand-in\n" $1 > /tmp/debs/$1/DEBIAN/control
+              dpkg-deb -b --root-owner-group /tmp/debs/$1 /tmp/debs/$1.deb > /dev/null
+            }
+            installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
+            stand_in ubuntu-server-minimal
+            dpkg -i /tmp/debs/ubuntu-server-minimal.deb > /dev/null
+            bin/render.sh --step first-boot/00-image.sh > /tmp/step
+            bin/render.sh --check first-boot/00-image.sh > /tmp/check
+            bash /tmp/step > /tmp/out
+            [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "Kept ubuntu-server-minimal: found no package it holds to keep" ] \
+              || { cat /tmp/out; echo "not the line expected"; exit 1; }
+            installed ubuntu-server-minimal || { echo "ubuntu-server-minimal is gone"; exit 1; }
+            if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with ubuntu-server-minimal kept"; exit 1; fi
+            grep -qxF "installed, and could go alone: ubuntu-server-minimal" /tmp/out || { cat /tmp/out; echo "the check failed on another line"; exit 1; }
+            dpkg --purge ubuntu-server-minimal > /dev/null
             bash /tmp/check
             rm -r /tmp/debs'
 
@@ -1130,6 +1211,7 @@ jobs:
       # either line of its kernel sysctl file, with kernel.panic 0 and with fs.suid_dumpable 2 (as
       # apport sets it), with a stand-in apport.service enabled and running, and with it masked but
       # running; after each, the step puts it right again, and leaves the unit masked and stopped.
+      # Then it fails with core_pattern piping to apport, which only a stop of apport puts back.
       - name: step 7, panics and setuid dumps
         run: |
           docker exec twice bash -euc '
@@ -1166,6 +1248,13 @@ jobs:
             systemctl disable --quiet apport.service
             rm /usr/lib/systemd/system/apport.service
             systemctl daemon-reload
+            bash /tmp/check
+            pattern=$(cat /proc/sys/kernel/core_pattern)
+            apport="|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E"
+            echo "$apport" > /proc/sys/kernel/core_pattern
+            if bash /tmp/check 2> /tmp/out; then echo "check passed with core_pattern to apport"; exit 1; fi
+            grep -qxF "core_pattern pipes to apport: $apport" /tmp/out || { echo "check with core_pattern to apport, not its line"; cat /tmp/out; exit 1; }
+            echo "$pattern" > /proc/sys/kernel/core_pattern
             bash /tmp/check'
 
       # Every check runs on its own, as the helper runs it, and leaves /etc, fail2ban and nginx as
@@ -1406,6 +1495,9 @@ jobs:
             RENDER_ADMIN=none RENDER_REPORT_URL=${RENDER_REPORT_URL:-http://127.0.0.1:8099/report} bin/render.sh --bootstrap > /root/user-data.sh
             systemctl is-active apport.service
             grep "^|/usr/share/apport/" /proc/sys/kernel/core_pattern
+            # The purge of the handler alone would install another package or take apport.
+            apt-get -s purge apport-core-dump-handler | grep -qE "^(Inst |Purg apport )" \
+              || { apt-get -s purge apport-core-dump-handler; echo "the handler goes alone: the test proves nothing"; exit 1; }
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-before
             # What ubuntu-server holds, but the packages step 0 purges; and where the dpkg log ends.
             dpkg-query -W -f "\${Depends}" ubuntu-server | tr ",|" "\n" | awk "{ sub(/:.*/, \"\", \$1); print \$1 }" | while read -r pkg; do
@@ -2006,7 +2098,8 @@ jobs:
       # D-32: the clean baseline purged ubuntu-server, udisks2, multipath-tools and apport, with what
       # they left to autoremove: apt has nothing more to autoremove than before the first boot, every
       # other package ubuntu-server held stays and dpkg removed none of them meanwhile (step 1 puts
-      # git back, for one), apport's stop set core_pattern back to the kernel's own,
+      # git back, for one), apport and its handler went in one purge, so neither systemd-coredump nor
+      # python3-zstandard was installed in their place, apport's stop set core_pattern back to the kernel's own,
       # and fs.suid_dumpable is 0 (D-38). D-38: the database's main process, killed, runs again within
       # 60 s (PostgreSQL's cluster unit has Restart=no without step 10's drop-in), and logs in again.
       # PHP-FPM gets no drop-in: its own unit, sury.org's here, has Restart=on-failure (D-38).
@@ -2018,9 +2111,13 @@ jobs:
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
             grep -E "^(Purged|Kept) " /root/user-data.log || true
+            tail -n +"$(( $(cat /root/dpkg-lines-before) + 1 ))" /var/log/dpkg.log > /root/dpkg-since
+            awk "\$3 == \"install\" { sub(/:.*/, \"\", \$4); print \$4 }" /root/dpkg-since | LC_ALL=C sort -u > /root/installed
+            for pkg in systemd-coredump python3-zstandard; do
+              if grep -qxF $pkg /root/installed; then echo "$pkg was installed in the first boot"; exit 1; fi
+            done
             [ -s /root/held-before ] || { echo "ubuntu-server held nothing installed: the test proves nothing"; exit 1; }
-            tail -n +"$(( $(cat /root/dpkg-lines-before) + 1 ))" /var/log/dpkg.log \
-              | awk "\$3 == \"remove\" || \$3 == \"purge\" { sub(/:.*/, \"\", \$4); print \$4 }" | LC_ALL=C sort -u > /root/removed
+            awk "\$3 == \"remove\" || \$3 == \"purge\" { sub(/:.*/, \"\", \$4); print \$4 }" /root/dpkg-since | LC_ALL=C sort -u > /root/removed
             while read -r pkg; do
               installed $pkg || { echo "$pkg is gone"; exit 1; }
               if grep -qxF "$pkg" /root/removed; then echo "$pkg was removed in the first boot"; exit 1; fi

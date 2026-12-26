@@ -32,38 +32,60 @@ chown root:root "$image_record"
 chmod 644 "$image_record"
 rm -f /etc/sudoers.d/90-cloud-init-users
 # A root agent of the provider's, ModemManager and what a server doesn't use, each only when it goes
-# alone: a purge that would take another package leaves it installed.
+# alone: a purge that would take another package, or install one, leaves it installed.
 image_installed() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null)" = installed ]; }
-image_alone() { [ "$(apt-get -s purge "$1" | awk '$1 == "Purg" { print $2 }')" = "$1" ]; }
+image_alone() {
+  local image_sim
+  image_sim=$(apt-get -s purge "$@") || return 1
+  ! grep -q '^Inst ' <<< "$image_sim" \
+    && [ "$(awk '$1 == "Purg" { print $2 }' <<< "$image_sim" | LC_ALL=C sort)" = "$(printf '%s\n' "$@" | LC_ALL=C sort)" ]
+}
 image_autoremove() { apt-get -s autoremove | awk '$1 == "Remv" || $1 == "Purg" { print $2 }' | LC_ALL=C sort; }
 image_left_before=$(image_autoremove)
 # D-32: the server metapackages go first, as they hold udisks2 (by fwupd), multipath-tools, apport
 # and snapd. Every other package one depends on or recommends is marked as installed by hand first,
 # so it stays and no autoremove takes it: on some images cloud-init, sudo and apparmor are held by
-# ubuntu-server-minimal alone. For a virtual name, each installed package that provides it.
-# apport-core-dump-handler's purge stops apport, which sets core_pattern back to the kernel's own.
-image_targets='udisks2 multipath-tools apport-core-dump-handler apport snapd'
+# ubuntu-server-minimal alone. For a virtual name, each installed package that provides it. The
+# list is read into a variable first, so a dpkg-query that fails stops the step; with nothing found
+# to keep, the metapackage stays.
+# apport and its handler go in one purge, as each holds the other: apport depends on the handler or
+# systemd-coredump, so the handler's purge alone would install systemd-coredump. apport's unit stops
+# first, which sets core_pattern back to the kernel's own: in their purge, dpkg may remove apport
+# before the handler's stop of the unit, which then can't run apport to do it.
+image_targets='udisks2 multipath-tools apport-core-dump-handler+apport snapd'
 image_providers() {
   dpkg-query -W -f '${db:Status-Status} ${Package} ${Provides}\n' \
     | awk -v name="$1" '$1 == "installed" { for (i = 3; i <= NF; i++) { p = $i; sub(/,$/, "", p); if (p == name) print $2 } }'
 }
-for image_pkg in ubuntu-server ubuntu-server-minimal droplet-agent droplet-agent-keyring modemmanager $image_targets; do
-  image_installed "$image_pkg" || continue
-  image_alone "$image_pkg" || { echo "Kept $image_pkg: its purge would take other packages"; continue; }
-  case $image_pkg in
+for image_item in ubuntu-server ubuntu-server-minimal droplet-agent droplet-agent-keyring modemmanager $image_targets; do
+  image_pkgs=''
+  for image_pkg in ${image_item//+/ }; do
+    if image_installed "$image_pkg"; then image_pkgs+=" $image_pkg"; fi
+  done
+  image_pkgs=${image_pkgs# }
+  [ -n "$image_pkgs" ] || continue
+  # shellcheck disable=SC2086 # a word a package
+  image_alone $image_pkgs || { echo "Kept ${image_pkgs/ / and }: the purge would take or install other packages"; continue; }
+  case $image_pkgs in
     ubuntu-server | ubuntu-server-minimal)
+      image_deps=$(dpkg-query -W -f '${Depends}, ${Recommends}' "$image_pkgs" | tr ',|' '\n' | awk '{ sub(/:.*/, "", $1); print $1 }')
       image_keep=''
-      for image_dep in $(dpkg-query -W -f '${Depends}, ${Recommends}' "$image_pkg" | tr ',|' '\n' | awk '{ sub(/:.*/, "", $1); print $1 }'); do
+      for image_dep in $image_deps; do
         if image_installed "$image_dep"; then image_found=$image_dep; else image_found=$(image_providers "$image_dep"); fi
         for image_held in $image_found; do
-          case " $image_targets " in *" $image_held "*) ;; *) image_keep+=" $image_held" ;; esac
+          case " ${image_targets//+/ } " in *" $image_held "*) ;; *) image_keep+=" $image_held" ;; esac
         done
       done
+      [ -n "$image_keep" ] || { echo "Kept $image_pkgs: found no package it holds to keep"; continue; }
       # shellcheck disable=SC2086 # a word a package
-      [ -z "$image_keep" ] || apt-mark manual $image_keep > /dev/null
+      apt-mark manual $image_keep > /dev/null
+      ;;
+    *apport*)
+      if systemctl is-active --quiet apport.service; then systemctl stop apport.service; fi
       ;;
   esac
-  DEBIAN_FRONTEND=noninteractive apt-get purge -yq "$image_pkg"
+  # shellcheck disable=SC2086 # a word a package
+  DEBIAN_FRONTEND=noninteractive apt-get purge -yq $image_pkgs
 done
 # What those purges left to autoremove (ModemManager's usb-modeswitch, with the Tcl it runs on), each
 # only when it goes alone, as above; again until a round purges nothing, as one may go alone only
@@ -82,7 +104,7 @@ while [ "$image_purged" = 1 ]; do
   done
 done
 for image_pkg in $image_left; do
-  if image_installed "$image_pkg"; then echo "Kept $image_pkg: its purge would take other packages"; fi
+  if image_installed "$image_pkg"; then echo "Kept $image_pkg: the purge would take or install other packages"; fi
 done
 # droplet-agent's own apt source and pin, which the package doesn't remove.
 { grep -lsE 'repos-droplet\.digitalocean\.com' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources /etc/apt/preferences.d/* || true; } | xargs -r rm -f
