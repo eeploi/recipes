@@ -19,7 +19,7 @@ A new server runs a small script once, as root, at its first boot (cloud-init us
 | `stack/` | The steps every Ubuntu release shares: apt retries, the deploy user, sudo, SSH, the firewall, fail2ban, updates, nginx, logs, the stop order, restart after a crash, start; and their probes |
 | `ubuntu-26.04/` | What differs per Ubuntu release: the user data (`bootstrap`), the list of steps (`steps`), the list of probes (`probes`), cloud-init's start after AppArmor (`00-cloud-init.sh`), the packages (`01-packages.sh`), with each project's own source for nginx, PHP, Node.js, Redis and the database, and their probes |
 | `first-boot/` | Only at a first boot: the first boot's values, the report of a failed step and the step reports, the root password lock, the clean baseline (what the provider's image added), the swap file, the helper download and the call to it, the owner's admin user, the first updates and the report of the host keys and addresses |
-| `bin/` | Not part of a server's script: the rule for an OS folder, the layout check, the render of the steps that shellcheck reads, the run of each `always` step twice (CI), the test that each check is read-only (CI), the test of the report to eeploi (CI), the test of step 1's apt update retry (CI), the tests of the probes and of the helper's server report (CI), the test of the admin user (CI), the release command and its build, the test of the release command against a fake GitHub (CI), and the test of step 10's stop order (CI) |
+| `bin/` | Not part of a server's script: the rule for an OS folder, the layout check, the render of the steps that shellcheck reads, the run of each `always` step twice (CI), the test that each check is read-only (CI), the test of the report to eeploi (CI), the test of step 1's apt update retry (CI), the tests of the probes and of the helper's server report (CI), the test of the admin user (CI), the release command and its build, the test of the release command against a fake GitHub (CI), the test of step 10's stop order (CI), and the test of the render's values for a real server (CI) |
 
 `ubuntu-26.04/` is an OS folder: a top-level folder named `ID-VERSION_ID`, as eeploi-helper reads them from the server's os-release, with a list of steps (`steps`). Every script in `bin/` takes that rule from `bin/os-folders.sh`, and CI tests each OS folder in the image of its one entry in `ci.yml`, so a second OS folder needs no script change. A script that works on one OS folder takes the only one there is, or the one `RECIPES_OS` names.
 
@@ -103,6 +103,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   Every `minisign -V` takes only a prehashed signature.
   The first boot's report to eeploi works against a fake eeploi, and step 11 sends it over IPv4, with the server's IPv6 and without one. Step reports and the failure report go over IPv4 too.
   The first boot's values are written root's and 0600, read as given and never as bash, refused when the file or a value is wrong, and a failure is reported once a server.
+  `bin/render.sh`'s values for a real server's test change only their own values in the user data, and the helper's download in place of `{helper_download}`; a value the server would refuse is refused. That download, of the helper release CI pins, checks its signature and SHA-256 and leaves the helper in place; another SHA-256 stops it.
   A release builds from a tag, matches its manifest, and refuses what the helper would refuse; `generic`'s manifest has every step but the clean baseline.
   One more, made-up OS folder, with no script changed and no `RECIPES_OS`, passes the layout once CI has its entry, and its release has a manifest per provider for each OS folder.
   `--verify` takes only a release that is unchanged and signed, prehashed, with the right key.
@@ -173,6 +174,19 @@ PROVIDER=hetzner
 ```
 
 Its check: `/etc/eeploi` is root's and 0755; the user (not root) and the port (22 or 10000 to 32767) are the ones the server runs with; `PHP` only has to be a version, since the default PHP may change later.
+
+`bin/render.sh` renders the user data with example values, for CI and for a look. Each of these sets one:
+- `RENDER_PHP`: the PHP version (`8.5`).
+- `RENDER_DATABASE`: the database, as `first-boot.conf` names it, or empty for none (`mariadb-server`).
+- `RENDER_REPORT_URL`: the report URL (`https://eeploi.example/report`).
+- `RENDER_TRUSTED_IPS`: eeploi's addresses (two documentation addresses).
+- `RENDER_ADMIN=none`: no admin user (`owner`, with a throwaway key and the hash of `password`).
+- `RENDER_RECIPES_VERSION`: the release the helper runs (`99.0.0`).
+- `RENDER_PROVIDER`: the provider, one of `providers` (`example`).
+- `RENDER_HELPER_VERSION` and `RENDER_HELPER_SHA256`, both or neither: the helper's download, as eeploi renders it: the release from GitHub, its prehashed signature checked against the helper's key (`HELPER_PUBKEY` in `ci.yml`), then the SHA-256 given (without them, an empty line).
+- `RENDER_ADMIN_KEY`: the admin user's public key line (its password stays `password`).
+
+Without the last four, the output is as before. For a real server's test, render `--bootstrap` at the release's tag, with the release, the provider, the helper with its SHA-256, the tester's key and the tester's address (`RENDER_TRUSTED_IPS`), then log in as `owner` on port 10022. A report URL that nothing answers keeps step 11 trying for 30 minutes after the first boot started, and then fails the first boot there.
 
 ## Releases
 

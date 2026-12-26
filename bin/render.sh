@@ -18,9 +18,13 @@
 # The example values: deploy, port 10022, PHP 8.5 (RENDER_PHP sets another), MariaDB
 # (RENDER_DATABASE sets another, as first-boot.conf names it, or none), provider example, release
 # 99.0.0, an example admin user (owner) with a throwaway key and the SHA-512 hash of "password",
-# documentation addresses for eeploi's own and Cloudflare's. RENDER_REPORT_URL sets the report URL,
-# RENDER_TRUSTED_IPS eeploi's addresses (step 6's own tests try others) and RENDER_ADMIN=none leaves
-# out the admin user, all for CI. {version}
+# documentation addresses for eeploi's own and Cloudflare's, and no helper download (an empty line).
+# RENDER_REPORT_URL sets the report URL, RENDER_TRUSTED_IPS eeploi's addresses (step 6's own tests
+# try others) and RENDER_ADMIN=none leaves out the admin user, all for CI.
+# For a real server's test, each of these sets one more: RENDER_RECIPES_VERSION the release the
+# helper runs, RENDER_PROVIDER the provider (one of providers), RENDER_HELPER_VERSION with
+# RENDER_HELPER_SHA256 the helper's download as eeploi renders it, and RENDER_ADMIN_KEY the admin
+# user's key. Without them, the output is as before. {version}
 # is the OS folder's VERSION_ID, as the helper fills it from os-release.
 # The user data gets the first boot's values as eeploi gives them: the whole first-boot.conf as one
 # base64 string ({values}).
@@ -30,6 +34,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=bin/os-folders.sh
 . bin/os-folders.sh
+# shellcheck source=bin/release-values.sh
+. bin/release-values.sh
 os=$(os_folder) || exit 2
 
 mode=${1:-}
@@ -52,9 +58,57 @@ admin_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIEmC/f+J4ZMdKp4Jy37bThWozo62Xuw9
 admin_hash='$6$exampleexample$Ox2TRf0.q3KVDMIFVBE4dniCf5I4OV7qOoQtxlUuWEQJD/CxHjmmU0LqZ8BY.ytqoNvVpOQc.zPxLujzP4ut6/'
 [ "${RENDER_ADMIN:-}" != none ] || admin_user='' admin_key='' admin_hash=''
 
+# The values for a real server's test, each checked by the rule the server reads it with.
+recipes_version=${RENDER_RECIPES_VERSION:-99.0.0}
+[[ $recipes_version =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,5})$ ]] || { echo "RENDER_RECIPES_VERSION is no version first-boot.conf takes: $recipes_version" >&2; exit 2; }
+provider=${RENDER_PROVIDER:-example}
+if [ -n "${RENDER_PROVIDER:-}" ]; then
+  providers=$(providers_list providers) || { echo "providers: $providers" >&2; exit 2; }
+  grep -qxF -- "$provider" <<< "$providers" || { echo "RENDER_PROVIDER is not in providers: $provider" >&2; exit 2; }
+fi
+if [ -n "${RENDER_ADMIN_KEY:-}" ]; then
+  [ "${RENDER_ADMIN:-}" != none ] || { echo 'RENDER_ADMIN_KEY with RENDER_ADMIN=none' >&2; exit 2; }
+  # Step 4's rule (first-boot/04-admin-user.sh): one key line, its type first, no options.
+  LC_ALL=C grep -qxE '[a-z0-9-]+ [A-Za-z0-9+/]+={0,2}( [!-~]+)*' <<< "$RENDER_ADMIN_KEY" && [ "$(wc -l <<< "$RENDER_ADMIN_KEY")" -eq 1 ] \
+    || { echo 'RENDER_ADMIN_KEY is no public key line without options' >&2; exit 2; }
+  admin_key=$RENDER_ADMIN_KEY
+fi
+helper_version=${RENDER_HELPER_VERSION:-}
+helper_sha256=${RENDER_HELPER_SHA256:-}
+if [ -n "$helper_version$helper_sha256" ]; then
+  [ -n "$helper_version" ] && [ -n "$helper_sha256" ] || { echo 'RENDER_HELPER_VERSION and RENDER_HELPER_SHA256: both or neither' >&2; exit 2; }
+  [[ $helper_version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "RENDER_HELPER_VERSION is no version: $helper_version" >&2; exit 2; }
+  [[ $helper_sha256 =~ ^[0-9a-f]{64}$ ]] || { echo "RENDER_HELPER_SHA256 is no SHA-256 (64 lowercase hex): $helper_sha256" >&2; exit 2; }
+  # The helper's release key, the one CI checks its release with.
+  helper_key=$(helper_pubkey .github/workflows/ci.yml) || { echo ".github/workflows/ci.yml: $helper_key" >&2; exit 2; }
+fi
+
+# {helper_download}, as eeploi renders it: the helper's release from GitHub, its prehashed signature
+# checked against the helper's key, then its SHA-256, so a swapped file fails even when signed.
+helper_download() {
+  local dir=/root/eeploi-helper-download url="https://github.com/eeploi/helper/releases/download/v$helper_version"
+  cat <<DOWNLOAD
+# The helper $helper_version from its signed release on GitHub, checked before anything else changes
+apt-get update -q
+apt-get install -yq curl ca-certificates minisign
+rm -rf $dir
+mkdir -m 700 $dir
+for file in eeploi-helper eeploi-helper.minisig; do
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \\
+    --connect-timeout 10 --max-time 120 --retry 5 --retry-all-errors --max-filesize 1048576 \\
+    -o "$dir/\$file" "$url/\$file" \\
+    || { echo "Could not download \$file ($helper_version) from GitHub, nothing changed" >&2; exit 1; }
+done
+minisign -V -H -q -P '$helper_key' -m $dir/eeploi-helper -x $dir/eeploi-helper.minisig \\
+  || { echo "eeploi-helper $helper_version failed its signature check, nothing changed" >&2; exit 1; }
+echo '$helper_sha256  $dir/eeploi-helper' | sha256sum -c --quiet - \\
+  || { echo "eeploi-helper $helper_version is not the release eeploi expects (SHA-256), nothing changed" >&2; exit 1; }
+DOWNLOAD
+}
+
 # The first boot's values file, as eeploi writes it: one KEY=value a line.
 first_boot_conf() {
-  printf 'REPORT_URL=%s\nRECIPES_VERSION=99.0.0\nPROVIDER=example\nDEPLOY_USER=deploy\nSSH_PORT=10022\nPHP=%s\n' "$report_url" "$php"
+  printf 'REPORT_URL=%s\nRECIPES_VERSION=%s\nPROVIDER=%s\nDEPLOY_USER=deploy\nSSH_PORT=10022\nPHP=%s\n' "$report_url" "$recipes_version" "$provider" "$php"
   printf 'DEPLOY_KEY=%s\nTRUSTED_IPS=%s\nRANGES=%s\nDATABASE=%s\n' "$deploy_key" "$trusted_ips" "$ranges" "$database"
   printf 'ADMIN_USER=%s\nADMIN_KEY=%s\nADMIN_HASH=%s\n' "$admin_user" "$admin_key" "$admin_hash"
 }
@@ -74,6 +128,9 @@ render() {
   local out
   if [ "$helper_only" -eq 1 ]; then
     out=$(sed -E -e "$helper_values" "$1")
+  elif [ -n "$helper_version" ]; then
+    out=$(DOWNLOAD=$(helper_download) awk '$0 == "{helper_download}" { print ENVIRON["DOWNLOAD"]; next } { print }' "$1" \
+      | sed -E -e 's/^\{[a-z_]+\}$//' -e "$helper_values" -e "s|\\{values\\}|$values_b64|g")
   else
     out=$(sed -E -e 's/^\{[a-z_]+\}$//' -e "$helper_values" -e "s|\\{values\\}|$values_b64|g" "$1")
   fi
