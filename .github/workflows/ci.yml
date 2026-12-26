@@ -986,8 +986,9 @@ jobs:
               supervisorctl status stubborn | grep -q RUNNING || { supervisorctl status; exit 1; }
               start=$SECONDS
               systemctl stop supervisor
-              echo "stopped in $((SECONDS - start)) s, KillMode $(systemctl show -p KillMode --value supervisor.service)"
-              [ $((SECONDS - start)) -lt 30 ] || { echo "the stop took longer than 30 s"; exit 1; }
+              took=$((SECONDS - start))
+              echo "stopped in $took s, KillMode $(systemctl show -p KillMode --value supervisor.service)"
+              [ "$took" -lt 30 ] || { echo "the stop took longer than 30 s"; exit 1; }
             }
             stop
             if pgrep -fx "sleep 86400"; then echo "the program outlived the unit with the drop-in"; exit 1; fi
