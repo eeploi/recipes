@@ -6,8 +6,6 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
-## 0.20.0
-
 ### Changed
 
 - Supervisor's programs stop with it, and it stops before the database (D-36). A new `always` step, `stack/10-supervisor.sh`, writes the drop-in `/etc/systemd/system/supervisor.service.d/eeploi.conf` and reloads systemd. A server built earlier gets it with `recipe-run`.
