@@ -49,8 +49,9 @@ image_left_before=$(image_autoremove)
 # list is read into a variable first, so a dpkg-query that fails stops the step; with nothing found
 # to keep, the metapackage stays.
 # apport and its handler go in one purge, as each holds the other: apport depends on the handler or
-# systemd-coredump, so the handler's purge alone would install systemd-coredump. Their purge stops
-# apport, which sets core_pattern back to the kernel's own.
+# systemd-coredump, so the handler's purge alone would install systemd-coredump. apport's unit stops
+# first, which sets core_pattern back to the kernel's own: in their purge, dpkg may remove apport
+# before the handler's stop of the unit, which then can't run apport to do it.
 image_targets='udisks2 multipath-tools apport-core-dump-handler+apport snapd'
 image_providers() {
   dpkg-query -W -f '${db:Status-Status} ${Package} ${Provides}\n' \
@@ -78,6 +79,9 @@ for image_item in ubuntu-server ubuntu-server-minimal droplet-agent droplet-agen
       [ -n "$image_keep" ] || { echo "Kept $image_pkgs: found no package it holds to keep"; continue; }
       # shellcheck disable=SC2086 # a word a package
       apt-mark manual $image_keep > /dev/null
+      ;;
+    *apport*)
+      if systemctl is-active --quiet apport.service; then systemctl stop apport.service; fi
       ;;
   esac
   # shellcheck disable=SC2086 # a word a package
