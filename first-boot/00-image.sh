@@ -51,13 +51,12 @@ image_left_before=$(image_autoremove)
 # apport and its handler go in one purge, as each holds the other: apport depends on the handler or
 # systemd-coredump, so the handler's purge alone would install systemd-coredump. Their purge stops
 # apport, which sets core_pattern back to the kernel's own.
-image_targets='udisks2 multipath-tools apport-core-dump-handler apport snapd'
+image_targets='udisks2 multipath-tools apport-core-dump-handler+apport snapd'
 image_providers() {
   dpkg-query -W -f '${db:Status-Status} ${Package} ${Provides}\n' \
     | awk -v name="$1" '$1 == "installed" { for (i = 3; i <= NF; i++) { p = $i; sub(/,$/, "", p); if (p == name) print $2 } }'
 }
-for image_item in ubuntu-server ubuntu-server-minimal droplet-agent droplet-agent-keyring modemmanager udisks2 \
-  multipath-tools apport-core-dump-handler+apport snapd; do
+for image_item in ubuntu-server ubuntu-server-minimal droplet-agent droplet-agent-keyring modemmanager $image_targets; do
   image_pkgs=''
   for image_pkg in ${image_item//+/ }; do
     if image_installed "$image_pkg"; then image_pkgs+=" $image_pkg"; fi
@@ -73,7 +72,7 @@ for image_item in ubuntu-server ubuntu-server-minimal droplet-agent droplet-agen
       for image_dep in $image_deps; do
         if image_installed "$image_dep"; then image_found=$image_dep; else image_found=$(image_providers "$image_dep"); fi
         for image_held in $image_found; do
-          case " $image_targets " in *" $image_held "*) ;; *) image_keep+=" $image_held" ;; esac
+          case " ${image_targets//+/ } " in *" $image_held "*) ;; *) image_keep+=" $image_held" ;; esac
         done
       done
       [ -n "$image_keep" ] || { echo "Kept $image_pkgs: found no package it holds to keep"; continue; }

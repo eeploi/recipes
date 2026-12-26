@@ -450,6 +450,9 @@ jobs:
       # failed, during whichever step runs then. A container has no console to log in on.
       - name: always steps, twice, then their checks
         run: |
+          # core_pattern is the runner's kernel's, not the container's: the kernel's own, as a server's
+          # after step 7, so no pipe to the runner's own apport fails step 7's check in this job.
+          sudo sysctl -qw kernel.core_pattern=core
           docker build --build-arg OS_IMAGE -t twice - <<'DOCKERFILE'
           ARG OS_IMAGE
           FROM $OS_IMAGE
@@ -465,9 +468,6 @@ jobs:
           docker exec twice bash -euc '
             systemctl is-active fail2ban nginx
             cp /etc/ufw/sysctl.conf /tmp/ufw-ubuntu
-            # core_pattern is the kernel one, not the container one: where the runner pipes core dumps
-            # to its own apport, step 7 check fails on it, and this container has no apport.
-            if grep -q "^|.*apport" /proc/sys/kernel/core_pattern; then echo core > /proc/sys/kernel/core_pattern; fi
             bin/run-twice.sh
             systemctl is-active fail2ban nginx
             bin/render.sh --step stack/07-updates.sh > /tmp/step-07
@@ -1025,17 +1025,20 @@ jobs:
       - name: clean baseline, a metapackage with nothing to keep
         run: |
           docker exec twice bash -euc '
-            mkdir -p /tmp/debs/ubuntu-server-minimal/DEBIAN
-            printf "Package: ubuntu-server-minimal\nVersion: 9999\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: a stand-in\n" \
-              > /tmp/debs/ubuntu-server-minimal/DEBIAN/control
-            dpkg-deb -b --root-owner-group /tmp/debs/ubuntu-server-minimal /tmp/debs/ubuntu-server-minimal.deb > /dev/null
+            stand_in() {
+              mkdir -p /tmp/debs/$1/DEBIAN
+              printf "Package: %s\nVersion: 9999\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: a stand-in\n" $1 > /tmp/debs/$1/DEBIAN/control
+              dpkg-deb -b --root-owner-group /tmp/debs/$1 /tmp/debs/$1.deb > /dev/null
+            }
+            installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
+            stand_in ubuntu-server-minimal
             dpkg -i /tmp/debs/ubuntu-server-minimal.deb > /dev/null
             bin/render.sh --step first-boot/00-image.sh > /tmp/step
             bin/render.sh --check first-boot/00-image.sh > /tmp/check
             bash /tmp/step > /tmp/out
             [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "Kept ubuntu-server-minimal: found no package it holds to keep" ] \
               || { cat /tmp/out; echo "not the line expected"; exit 1; }
-            [ "$(dpkg-query -W -f "\${db:Status-Status}" ubuntu-server-minimal)" = installed ] || { echo "ubuntu-server-minimal is gone"; exit 1; }
+            installed ubuntu-server-minimal || { echo "ubuntu-server-minimal is gone"; exit 1; }
             if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with ubuntu-server-minimal kept"; exit 1; fi
             grep -qxF "installed, and could go alone: ubuntu-server-minimal" /tmp/out || { cat /tmp/out; echo "the check failed on another line"; exit 1; }
             dpkg --purge ubuntu-server-minimal > /dev/null
@@ -2108,14 +2111,13 @@ jobs:
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
             grep -E "^(Purged|Kept) " /root/user-data.log || true
-            tail -n +"$(( $(cat /root/dpkg-lines-before) + 1 ))" /var/log/dpkg.log \
-              | awk "\$3 == \"install\" { sub(/:.*/, \"\", \$4); print \$4 }" | LC_ALL=C sort -u > /root/installed
+            tail -n +"$(( $(cat /root/dpkg-lines-before) + 1 ))" /var/log/dpkg.log > /root/dpkg-since
+            awk "\$3 == \"install\" { sub(/:.*/, \"\", \$4); print \$4 }" /root/dpkg-since | LC_ALL=C sort -u > /root/installed
             for pkg in systemd-coredump python3-zstandard; do
               if grep -qxF $pkg /root/installed; then echo "$pkg was installed in the first boot"; exit 1; fi
             done
             [ -s /root/held-before ] || { echo "ubuntu-server held nothing installed: the test proves nothing"; exit 1; }
-            tail -n +"$(( $(cat /root/dpkg-lines-before) + 1 ))" /var/log/dpkg.log \
-              | awk "\$3 == \"remove\" || \$3 == \"purge\" { sub(/:.*/, \"\", \$4); print \$4 }" | LC_ALL=C sort -u > /root/removed
+            awk "\$3 == \"remove\" || \$3 == \"purge\" { sub(/:.*/, \"\", \$4); print \$4 }" /root/dpkg-since | LC_ALL=C sort -u > /root/removed
             while read -r pkg; do
               installed $pkg || { echo "$pkg is gone"; exit 1; }
               if grep -qxF "$pkg" /root/removed; then echo "$pkg was removed in the first boot"; exit 1; fi
