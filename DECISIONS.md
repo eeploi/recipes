@@ -345,3 +345,19 @@ Choices made on purpose, and the risks and limits accepted with them, so an audi
   - MySQL's own server listens on every address: step 1 writes `/etc/mysql/mysql.conf.d/eeploi.cnf` with `bind-address` and `mysqlx-bind-address` at `127.0.0.1` before it installs MySQL.
   - New servers only: a server built earlier keeps Ubuntu's packages, and its check of step 1 fails (D-10).
 - **Where:** `ubuntu-26.04/01-packages.sh`, `ubuntu-26.04/01-packages.check.sh`, `stack/07-updates.sh`, `stack/08-nginx.sh`
+
+## D-36: Supervisor's programs stop with it, and before the database
+
+- **Kind:** decision
+- **Decided:** 2026-12-26, #122
+- **What:** step 10 (`stack/10-supervisor.sh`, an `always` step) writes a systemd drop-in, `/etc/systemd/system/supervisor.service.d/eeploi.conf`, and reloads systemd:
+  - `[Service]` `KillMode=mixed`: a stop runs as before, `supervisorctl shutdown`, then SIGTERM to supervisord alone, which stops its programs; at systemd's stop timeout SIGKILL goes to every process left in the unit, not to supervisord alone as with Ubuntu's `KillMode=process`. `TimeoutStopSec` stays systemd's 90 s.
+  - `[Unit]` `After=postgresql.service mysql.service mariadb.service`: Supervisor starts after the database's unit and, at a shutdown, stops before it. An `After=` on a unit that isn't installed is ignored, so one drop-in fits every database. PostgreSQL's cluster unit (`postgresql@18-main`) comes before `postgresql.service`, so the order reaches it; MariaDB's `mysql.service`, where it is there, is `mariadb.service`.
+  - Its check needs the drop-in byte for byte, root's and 0644, `systemctl show` to say `KillMode=mixed`, and Supervisor after each of those units the server has.
+- **Why:** seen in a real reboot (2026-12-26): a Supervisor program that ignored SIGTERM kept supervisord waiting until systemd killed it at 90 s; the program outlived the unit, and the last shutdown step waited another 90 s before it killed it. Nothing else on the server timed out. With `mixed` nothing outlives the unit, and a `systemctl restart supervisor` doesn't start a second copy next to a program that outlived the old one. Supervisor and the database were both ordered after the network only, so a shutdown stopped them at once, and a job still running lost its database.
+- **Accepted:**
+  - A program gets 90 s at `systemctl stop supervisor` and at a reboot, then SIGKILL, and loses what it was doing (was: about 180 s at a reboot, and no limit at a plain stop, after which it kept running outside Supervisor). Making a program stop in time is the program's side. A program's `stopwaitsecs` above 90 s counts only for `supervisorctl stop` and `restart`; for supervisord itself the 90 s were already the limit.
+  - A shutdown stops the database only once Supervisor has stopped, so it can take up to the database's own stop time longer. `After=` is an order only: Supervisor still starts when the database doesn't.
+  - A database under another unit name, such as one the owner installs, is not in the order.
+  - A container can't reboot: CI tests the stop with a short timeout, and the order with each database's own unit; the proof of the reboot is the next real one.
+- **Where:** `stack/10-supervisor.sh`, `stack/10-supervisor.check.sh`, `.github/workflows/ci.yml`

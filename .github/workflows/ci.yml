@@ -425,7 +425,8 @@ jobs:
           done
 
       # Each always step in markers runs twice in a fresh container of the OS with systemd running, so a
-      # step reloads a running service as on a live server, then its check (bin/run-twice.sh), with
+      # step reloads a running service as on a live server (Supervisor too, from Ubuntu, for step 10's
+      # drop-in), then its check (bin/run-twice.sh), with
       # only the values the helper fills and as the helper runs it: from /, with its PATH and a
       # clean environment. A step whose second run changes /etc fails. The host's kernel modules are mounted
       # read-only, so modprobe reads a real kernel's. A step that leaves a unit failed fails, and
@@ -449,7 +450,7 @@ jobs:
           ARG OS_IMAGE
           FROM $OS_IMAGE
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
-                fail2ban nginx needrestart unattended-upgrades kmod logrotate openssl cloud-init ufw procps \
+                fail2ban nginx needrestart unattended-upgrades kmod logrotate openssl cloud-init ufw procps supervisor \
             && useradd -m deploy \
             && systemctl mask getty.target
           CMD ["/sbin/init"]
@@ -929,6 +930,76 @@ jobs:
             sed "/^cmp /,/^\[ \"\$(stat /d" /tmp/check > /tmp/check-after
             if grep -qE "^(cmp|\[ \"\$\(stat) " /tmp/check-after; then echo "the first tests are still in"; exit 1; fi
             fails "the drop-in not loaded" "cloud-init-local.service: not after apparmor.service" /tmp/check-after'
+
+      # D-36: Supervisor's programs stop with it, and it stops before the database. The check fails
+      # with another line in the drop-in, another owner, another mode, a link to the same lines, and the
+      # drop-in on disk but not loaded, where Ubuntu's own unit says KillMode=process; and, run without
+      # its first tests, with a database unit (a stand-in mariadb.service) and a drop-in without the
+      # After= line. After each, the step puts it right again, and the check passes with the stand-in.
+      # With none of the three database units there, Supervisor starts as before. Then a program that
+      # ignores SIGTERM, with the stop timeout cut to 5 s for the test: it is gone once systemctl stop
+      # supervisor ends, and without the drop-in it outlives the unit. A container can't reboot, so the
+      # second wait at a reboot is not tested here; the server job tests the order with each database.
+      - name: Supervisor, its programs stop with it
+        run: |
+          docker exec twice bash -euc '
+            dropin=/etc/systemd/system/supervisor.service.d/eeploi.conf
+            bin/render.sh --step stack/10-supervisor.sh > /tmp/step
+            bin/render.sh --check stack/10-supervisor.sh > /tmp/check
+            bash /tmp/check
+            fails() {
+              if bash "${3:-/tmp/check}" 2> /tmp/out; then echo "check passed with $1"; exit 1; fi
+              grep -qxF "$2" /tmp/out || { echo "check with $1, not: $2"; cat /tmp/out; exit 1; }
+              bash /tmp/step
+              bash /tmp/check
+            }
+            echo "TimeoutStopSec=5" >> "$dropin"; fails "a line more" "$dropin: not the drop-in step 10 writes"
+            chown nobody "$dropin"; fails "another owner" "$dropin: not a file, root'"'"'s, 0644"
+            chmod 664 "$dropin"; fails "mode 664" "$dropin: not a file, root'"'"'s, 0644"
+            mv "$dropin" /tmp/dropin; ln -s /tmp/dropin "$dropin"; fails "a link" "$dropin: not a file, root'"'"'s, 0644"
+            [ ! -L "$dropin" ] || { echo "the step left the link"; exit 1; }
+            mv "$dropin" /tmp/dropin
+            systemctl daemon-reload
+            [ "$(systemctl show -p KillMode --value supervisor.service)" = process ] || { echo "Ubuntu'"'"'s unit is not KillMode=process"; exit 1; }
+            cp -p /tmp/dropin "$dropin"
+            fails "the drop-in not loaded" "supervisor.service: KillMode process, not mixed"
+            printf "%s\n" "[Service]" "ExecStart=/bin/true" > /etc/systemd/system/mariadb.service
+            printf "%s\n" "[Service]" "KillMode=mixed" > "$dropin"
+            systemctl daemon-reload
+            sed "/^cmp /,/^\[ \"\$(stat /d" /tmp/check > /tmp/check-after
+            if grep -qE "^(cmp|\[ \"\$\(stat) " /tmp/check-after; then echo "the first tests are still in"; exit 1; fi
+            fails "no After= line" "supervisor.service: not after mariadb.service" /tmp/check-after
+            rm /etc/systemd/system/mariadb.service
+            systemctl daemon-reload
+            for unit in postgresql.service mysql.service mariadb.service; do
+              [ "$(systemctl show -p LoadState --value "$unit")" = not-found ] || { echo "$unit is there"; exit 1; }
+            done
+
+            printf "%s\n" "#!/bin/sh" "trap \"\" TERM" "exec sleep 86400" > /usr/local/bin/stubborn
+            chmod 755 /usr/local/bin/stubborn
+            printf "%s\n" "[program:stubborn]" "command=/usr/local/bin/stubborn" "stopwaitsecs=600" > /etc/supervisor/conf.d/stubborn.conf
+            printf "%s\n" "[Service]" "TimeoutStopSec=5" > /etc/systemd/system/supervisor.service.d/zz-test.conf
+            systemctl daemon-reload
+            stop() {
+              systemctl restart supervisor
+              for _ in $(seq 30); do supervisorctl status stubborn | grep -q RUNNING && break; sleep 1; done
+              supervisorctl status stubborn | grep -q RUNNING || { supervisorctl status; exit 1; }
+              start=$SECONDS
+              systemctl stop supervisor
+              echo "stopped in $((SECONDS - start)) s, KillMode $(systemctl show -p KillMode --value supervisor.service)"
+              [ $((SECONDS - start)) -lt 30 ] || { echo "the stop took longer than 30 s"; exit 1; }
+            }
+            stop
+            if pgrep -fx "sleep 86400"; then echo "the program outlived the unit with the drop-in"; exit 1; fi
+            rm "$dropin"
+            systemctl daemon-reload
+            stop
+            pgrep -fx "sleep 86400" || { echo "the program stopped with Ubuntu'"'"'s own unit: the test proves nothing"; exit 1; }
+            pkill -KILL -fx "sleep 86400"
+            rm /usr/local/bin/stubborn /etc/supervisor/conf.d/stubborn.conf /etc/systemd/system/supervisor.service.d/zz-test.conf
+            bash /tmp/step
+            systemctl start supervisor
+            bash /tmp/check'
 
       # Every check runs on its own, as the helper runs it, and leaves /etc, fail2ban and nginx as
       # they were, passing or not (bin/checks-read-only.sh). A failing check stops at its failing
@@ -1673,7 +1744,8 @@ jobs:
       # (unix_socket, auth_socket), PostgreSQL's postgres by peer; and MySQL on 127.0.0.1 only
       # (classic and X protocol). Step 1's check holds each major. The image's policy-rc.d kept
       # the package from starting its server, as a server's install and boot do: it is enabled,
-      # and starts here.
+      # and starts here. D-36: the unit that runs it is one Supervisor starts after (PostgreSQL's
+      # cluster through postgresql.service), so Supervisor stops first.
       - name: server, the database
         run: |
           docker exec server bash -euc '
@@ -1684,6 +1756,8 @@ jobs:
             esac
             systemctl is-enabled "$enabled"
             systemctl start "$unit"
+            systemctl list-dependencies --after --all --plain --no-pager supervisor.service | awk "{ print \$NF }" | grep -qxF "$unit.service" \
+              || { echo "supervisor.service: not after $unit.service"; exit 1; }
             case "$RENDER_DATABASE" in
               mariadb-server)
                 mariadb -N -e "SELECT VERSION()" ;;

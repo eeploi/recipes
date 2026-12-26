@@ -105,6 +105,7 @@ updates 7. Install updates
 web-server 8. nginx: real visitor IPs
 web-server 8. nginx
 web-server 9. Logs
+web-server 10. Supervisor
 web-server 10. Start everything
 GROUPS
 step_report() {

@@ -16,7 +16,7 @@ A new server runs a small script once, as root, at its first boot (cloud-init us
 
 | Folder | Holds |
 |---|---|
-| `stack/` | The steps every Ubuntu release shares: apt retries, the deploy user, sudo, SSH, the firewall, fail2ban, updates, nginx, logs, start; and their probes |
+| `stack/` | The steps every Ubuntu release shares: apt retries, the deploy user, sudo, SSH, the firewall, fail2ban, updates, nginx, logs, Supervisor, start; and their probes |
 | `ubuntu-26.04/` | What differs per Ubuntu release: the user data (`bootstrap`), the list of steps (`steps`), the list of probes (`probes`), cloud-init's start after AppArmor (`00-cloud-init.sh`), the packages (`01-packages.sh`), with each project's own source for nginx, PHP, Node.js, Redis and the database, and their probes |
 | `first-boot/` | Only at a first boot: the first boot's values, the report of a failed step and the step reports, the root password lock, the clean baseline (what the provider's image added), the swap file, the helper download and the call to it, the owner's admin user, the first updates and the report of the host keys and addresses |
 | `bin/` | Not part of a server's script: the rule for an OS folder, the layout check, the render of the steps that shellcheck reads, the run of each `always` step twice (CI), the test that each check is read-only (CI), the test of the report to eeploi (CI), the test of step 1's apt update retry (CI), the tests of the probes and of the helper's server report (CI), the test of the admin user (CI), the release command and its build, and the test of the release command against a fake GitHub (CI) |
@@ -61,6 +61,7 @@ Each step but step 11 also belongs to one of six groups, in this order: `helper`
 | 8 | `stack/08-real-ip.sh` | Real visitor IPs: nginx takes `CF-Connecting-IP` from Cloudflare's ranges (`RANGES`, `/etc/nginx/conf.d/cloudflare.conf`) |
 | 8 | `stack/08-nginx.sh` | eeploi's own `/etc/nginx/nginx.conf`: workers as `www-data`, `conf.d` and `sites-enabled` read (`sites-available` and `sites-enabled` made), no nginx version in headers and error pages (`server_tokens off`); room for large FastCGI headers, request bodies up to 16 MB for every site (`client_max_body_size 16m` in `http {}`, `/etc/nginx/conf.d/eeploi-uploads.conf`), no default site (nginx.org's `conf.d/default.conf`, Ubuntu's `sites-enabled/default`), a catch-all that refuses the TLS handshake for unknown hosts; taken at once by a running nginx; the old config comes back when nginx refuses the new one or doesn't reload |
 | 9 | `stack/09-logs.sh` | Log rotation for eeploi's worker and scheduler logs |
+| 10 | `stack/10-supervisor.sh` | Supervisor's programs stop with it, and it stops before the database (`/etc/systemd/system/supervisor.service.d/eeploi.conf`): at systemd's stop timeout (90 s) the kill reaches every process left in the unit, not supervisord alone (`KillMode=mixed`), so a reboot doesn't wait 90 s more for a program that outlived it; Supervisor starts after the database's unit and stops before it (`After=postgresql.service mysql.service mariadb.service`; one not installed is ignored), so a job that is still running keeps its database (D-36) |
 | 10 | `stack/10-start.sh` | Starts the services, checks SSH listens on IPv4 |
 | 11 | `first-boot/11-report.sh` | User data, after the release. Sends the host keys and the server's public IPv6, if any, to eeploi over IPv4, every 30 seconds until eeploi takes or refuses them |
 
@@ -107,6 +108,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   The key in `minisign.pub` is `RECIPES_PUBKEY` in the helper release CI pins (`HELPER_TAG`), and the provider name rule in `bin/` is the one `recipe-run` checks there.
   The values `bin/release` reads from the commit (`bin/release-values.sh`) read from this tree: one `HELPER_TAG` line, one `HELPER_PUBKEY` line and the providers.
   In a fresh container of the OS, each `always` step runs twice as the helper runs it, leaves `/etc` the same on the second run, fails no unit, and passes its check.
+  Supervisor's programs stop with it: a program that ignores SIGTERM is gone once `systemctl stop supervisor` ends, and outlives Ubuntu's own unit; Supervisor starts with none of the database units there (D-36).
   Each check is read-only, and where `ci.yml` tests it, fails without what its step writes.
   Step 0 refuses a provider the helper refuses and writes nothing.
   The clean baseline, run twice, removes an image's users, cloud-init's sudo rule, droplet-agent's apt source, swap files in fstab and sysctl files no package owns, and deletes no user made after it.
@@ -130,6 +132,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   The helper's `server-report` and `server-usage`, run twice each through sudo as the deploy user with those secrets still planted, exit 0 with JSON. The report says eeploi set the server up, runs every check `recipe-run` kept and each passes, runs every kept probe (`ok` or `not-installed`, no line refused); the usage has its disks, memory and swap. Neither shows a secret, and `/etc` stays the same. `server-report --json` gets the usage error (exit 64) and prints nothing on stdout. After it, no planted secret is left in `/etc`. The JSON report goes to the job summary.
   Each source's pinned key is the one apt checks it with, and step 1's check fails on another key, source or pin, on a package from another source, and on MySQL listening elsewhere. Step 1 run again, without `DATABASE` and with keys that are not the ones it pins, writes them again and passes its check. unattended-upgrades takes the updates of each source, and only the database's own source is there.
   The database logs in as the helper does (root over the socket for MariaDB and MySQL, `postgres` by peer) and runs its source's major; MySQL listens on 127.0.0.1 only.
+  Supervisor starts after the unit that runs the database (PostgreSQL's cluster through `postgresql.service`), so it stops before it (D-36).
   nginx's temp folders are `www-data`'s, the workers' user.
   Last, Lynis audits the MariaDB server: its hardening index, warnings and suggestions go to the job summary and the report is kept, a report only, never a failure.
 
