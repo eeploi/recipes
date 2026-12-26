@@ -1,9 +1,10 @@
 # 0. The image's extras go, so every server starts the same whatever its provider's image brought
 #    (D-32: the users the image made, with cloud-init's sudo rule for them; DigitalOcean's
-#    droplet-agent, its keyring, apt source and pin; ModemManager; what those purges leave to
-#    autoremove; swap files; sysctl files no package owns; no key fingerprints of a deleted default
-#    user in cloud-init's boot. Kept: cloud-init, the network config, the provider's apt mirror,
-#    snapd (its purge takes ubuntu-server-minimal) and what the image itself left to autoremove.
+#    droplet-agent, its keyring, apt source and pin; ModemManager; the server metapackages, then
+#    udisks2, multipath-tools, apport and snapd; what those purges leave to autoremove; swap files;
+#    sysctl files no package owns; no key fingerprints of a deleted default user in cloud-init's boot.
+#    Kept: cloud-init, the network config, the provider's apt mirror, every other package the
+#    metapackages held, and what the image itself left to autoremove.
 #    The users deleted are recorded in /etc/eeploi/image-users. Users go only before the helper's
 #    first good run of the recipes (its state) and while there is no record: on a server eeploi set
 #    up, any user is eeploi's or the owner's).
@@ -30,15 +31,36 @@ touch "$image_record"
 chown root:root "$image_record"
 chmod 644 "$image_record"
 rm -f /etc/sudoers.d/90-cloud-init-users
-# A root agent of the provider's, and ModemManager, each only when it goes alone: a purge that
-# would take another package (a metapackage such as ubuntu-server-minimal) leaves it installed.
+# A root agent of the provider's, ModemManager and what a server doesn't use, each only when it goes
+# alone: a purge that would take another package leaves it installed.
 image_installed() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null)" = installed ]; }
 image_alone() { [ "$(apt-get -s purge "$1" | awk '$1 == "Purg" { print $2 }')" = "$1" ]; }
 image_autoremove() { apt-get -s autoremove | awk '$1 == "Remv" || $1 == "Purg" { print $2 }' | LC_ALL=C sort; }
 image_left_before=$(image_autoremove)
-for image_pkg in droplet-agent droplet-agent-keyring modemmanager; do
+# D-32: the server metapackages go first, as they hold udisks2 (by fwupd), multipath-tools, apport
+# and snapd. Every other package one depends on or recommends is marked as installed by hand first,
+# so it stays and no autoremove takes it: on some images cloud-init, sudo and apparmor are held by
+# ubuntu-server-minimal alone.
+image_targets='udisks2 multipath-tools apport-core-dump-handler apport snapd'
+for image_meta in ubuntu-server ubuntu-server-minimal; do
+  image_installed "$image_meta" || continue
+  image_alone "$image_meta" || { echo "Kept $image_meta: its purge would take other packages"; continue; }
+  image_keep=''
+  for image_pkg in $(dpkg-query -W -f '${Depends}, ${Recommends}' "$image_meta" | tr ',|' '\n' | sed -E 's/\(.*\)//; s/:any//; s/[[:space:]]//g'); do
+    case " $image_targets " in *" $image_pkg "*) continue ;; esac
+    if image_installed "$image_pkg"; then image_keep+=" $image_pkg"; fi
+  done
+  # shellcheck disable=SC2086 # a word a package
+  [ -z "$image_keep" ] || apt-mark manual $image_keep > /dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get purge -yq "$image_meta"
+done
+for image_pkg in droplet-agent droplet-agent-keyring modemmanager $image_targets; do
   image_installed "$image_pkg" || continue
   if image_alone "$image_pkg"; then
+    # apport's stop sets core_pattern back to the kernel's own, before its unit goes.
+    if [ "$image_pkg" = apport-core-dump-handler ] && systemctl is-active --quiet apport.service 2> /dev/null; then
+      systemctl stop apport.service
+    fi
     DEBIAN_FRONTEND=noninteractive apt-get purge -yq "$image_pkg"
   else
     echo "Kept $image_pkg: its purge would take other packages"

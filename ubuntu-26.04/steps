@@ -21,4 +21,5 @@ stack/08-real-ip.sh
 stack/08-nginx.sh
 stack/09-logs.sh
 stack/10-stop-order.sh
+stack/10-restart.sh
 stack/10-start.sh

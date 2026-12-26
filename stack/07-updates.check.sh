@@ -62,6 +62,14 @@ for key in net/ipv4/conf/{all,default}/log_martians; do
   [ "$(grep -sE "^[[:space:]]*${key}[[:space:]]*=" /etc/ufw/sysctl.conf | sort -u)" = "$key=1" ] \
     || { echo "/etc/ufw/sysctl.conf: not $key=1" >&2; exit 1; }
 done
+# D-38: no dump of a setuid program, and a kernel panic reboots. The file has each line, and the
+# kernel runs with each.
+for setting in 'kernel.panic = 10' 'fs.suid_dumpable = 0'; do
+  grep -qxF "$setting" /etc/sysctl.d/60-eeploi-kernel.conf || { echo "60-eeploi-kernel.conf: not $setting" >&2; exit 1; }
+done
+for key in kernel/panic=10 fs/suid_dumpable=0; do
+  [ "$(cat "/proc/sys/${key%=*}")" = "${key#*=}" ] || { echo "/proc/sys/${key%=*} is not ${key#*=}" >&2; exit 1; }
+done
 # Ctrl+Alt+Del restarts nothing: the target is masked, and a burst of presses does nothing now; the
 # drop-in has the line for the next boot.
 [ "$(systemctl is-enabled ctrl-alt-del.target 2>/dev/null)" = masked ] \

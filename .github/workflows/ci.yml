@@ -900,6 +900,61 @@ jobs:
             if LC_ALL=C comm -13 /tmp/before /tmp/after | grep .; then echo "left to autoremove, above"; exit 1; fi
             if grep "^Kept " /tmp/out; then echo "kept, above"; exit 1; fi'
 
+      # D-32: the server metapackages, with stand-in packages under their names and the targets'.
+      # ubuntu-server depends on apport and multipath-tools, and on ci-tool; it recommends ci-rec and
+      # a package not there. ubuntu-server-minimal depends on ci-base (by version, or ci-other), snapd
+      # and multipath-tools. apport-core-dump-handler depends on apport, which depends on ci-own-a;
+      # udisks2, multipath-tools and snapd depend on ci-own-b. Every ci- package and every target was
+      # installed as a dependency. Step 0 marks ci-tool, ci-rec and ci-base as installed by hand, so
+      # they stay, and purges the two metapackages, the five targets, then ci-own-a and ci-own-b, each
+      # with a line: apt has nothing more to autoremove than before. A run again purges and keeps
+      # nothing, and the check passes; it fails with snapd back.
+      - name: clean baseline, the server metapackages
+        run: |
+          docker exec twice bash -euc '
+            stand_in() {
+              mkdir -p /tmp/debs/$1/DEBIAN
+              printf "Package: %s\nVersion: 1.0\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: a stand-in\n" $1 > /tmp/debs/$1/DEBIAN/control
+              if [ -n "${2:-}" ]; then echo "Depends: $2" >> /tmp/debs/$1/DEBIAN/control; fi
+              if [ -n "${3:-}" ]; then echo "Recommends: $3" >> /tmp/debs/$1/DEBIAN/control; fi
+              dpkg-deb -b --root-owner-group /tmp/debs/$1 /tmp/debs/$1.deb > /dev/null
+            }
+            stand_in ubuntu-server "apport, multipath-tools, ci-tool" "ci-rec, ci-missing"
+            stand_in ubuntu-server-minimal "ci-base (>= 1.0) | ci-other, snapd, multipath-tools"
+            stand_in apport-core-dump-handler apport
+            stand_in apport ci-own-a
+            for pkg in udisks2 multipath-tools snapd; do stand_in $pkg ci-own-b; done
+            for pkg in ci-tool ci-rec ci-base ci-own-a ci-own-b; do stand_in $pkg; done
+            dpkg -i /tmp/debs/*.deb > /dev/null
+            apt-mark auto ci-tool ci-rec ci-base ci-own-a ci-own-b apport multipath-tools snapd udisks2 > /dev/null
+            installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
+            left() { apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort; }
+            left > /tmp/before
+            bin/render.sh --step first-boot/00-image.sh > /tmp/step
+            bin/render.sh --check first-boot/00-image.sh > /tmp/check
+            bash /tmp/step > /tmp/out
+            expected="Purged ci-own-a, left behind by step 0'"'"'s purges
+          Purged ci-own-b, left behind by step 0'"'"'s purges"
+            [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "$expected" ] || { cat /tmp/out; echo "not the lines expected"; exit 1; }
+            for pkg in ubuntu-server ubuntu-server-minimal apport-core-dump-handler apport udisks2 multipath-tools snapd ci-own-a ci-own-b; do
+              if installed $pkg; then echo "$pkg is installed"; exit 1; fi
+            done
+            for pkg in ci-tool ci-rec ci-base; do
+              installed $pkg || { echo "$pkg is gone"; exit 1; }
+              apt-mark showmanual | grep -qxF $pkg || { echo "$pkg is not marked as installed by hand"; exit 1; }
+            done
+            left > /tmp/after
+            if LC_ALL=C comm -13 /tmp/before /tmp/after | grep .; then echo "left to autoremove, above"; exit 1; fi
+            bash /tmp/step > /tmp/out
+            if grep -E "^(Purged|Kept) " /tmp/out; then echo "a run again purged or kept a package"; exit 1; fi
+            bash /tmp/check
+            dpkg -i /tmp/debs/snapd.deb /tmp/debs/ci-own-b.deb > /dev/null
+            if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with snapd back"; exit 1; fi
+            grep -qxF "snapd is installed" /tmp/out || { cat /tmp/out; echo "the check failed on another line with snapd back"; exit 1; }
+            dpkg --purge snapd ci-own-b ci-tool ci-rec ci-base > /dev/null
+            bash /tmp/check
+            rm -r /tmp/debs'
+
       # cloud-init after AppArmor (D-29: canonical/cloud-init#7210): the check fails with another
       # line in the drop-in, another owner, another mode, and a link to the same lines; after each,
       # the step puts it right again. Without the drop-in loaded, Ubuntu's own unit is not after
@@ -943,6 +998,145 @@ jobs:
       # and PHP-FPM.
       - name: the stop order
         run: docker exec twice bin/test-stop-order.sh
+
+      # D-38: restart after a crash. nginx's main process, killed, runs again within 30 s with
+      # step 10's drop-in, and stays down with Ubuntu's own unit. The check fails with another line in
+      # nginx's drop-in, another owner, another mode, a link to the same lines, and a drop-in read
+      # after it with Restart=no or another RestartSec; after each, the step puts it right again (the
+      # last two, without that drop-in). Stand-ins for MariaDB, with its alias mysql.service, and for
+      # PostgreSQL's cluster template, with a cluster running: the step writes a drop-in for
+      # mariadb.service and postgresql@.service, and none for the alias; the check fails without the
+      # template's drop-in, and with it on disk but not in the cluster's unit.
+      - name: restart after a crash
+        run: |
+          docker exec twice bash -euc '
+            dropin=/etc/systemd/system/nginx.service.d/eeploi-restart.conf
+            bin/render.sh --step stack/10-restart.sh > /tmp/step
+            bin/render.sh --check stack/10-restart.sh > /tmp/check
+            bash /tmp/check
+            fails() {
+              if bash /tmp/check 2> /tmp/out; then echo "check passed with $1"; exit 1; fi
+              grep -qxF "$2" /tmp/out || { echo "check with $1, not: $2"; cat /tmp/out; exit 1; }
+              rm -f /etc/systemd/system/nginx.service.d/zz-test.conf
+              bash /tmp/step
+              bash /tmp/check
+            }
+            echo "StartLimitBurst=1" >> "$dropin"; fails "a line more" "$dropin: not the drop-in step 10 writes"
+            chown nobody "$dropin"; fails "another owner" "$dropin: not a file, root'"'"'s, 0644"
+            chmod 664 "$dropin"; fails "mode 664" "$dropin: not a file, root'"'"'s, 0644"
+            mv "$dropin" /tmp/dropin; ln -s /tmp/dropin "$dropin"; fails "a link" "$dropin: not a file, root'"'"'s, 0644"
+            [ ! -L "$dropin" ] || { echo "the step left the link"; exit 1; }
+            later() { printf "%s\n" "[Service]" "$1" > /etc/systemd/system/nginx.service.d/zz-test.conf; systemctl daemon-reload; }
+            later "Restart=no"; fails "Restart=no read after it" "nginx.service: Restart no, not on-failure"
+            later "RestartSec=1s"; fails "RestartSec=1s read after it" "nginx.service: RestartSec 1s, not 5s"
+            # killed: kills nginx'"'"'s main process, and waits up to 30 s for another one to run.
+            killed() {
+              pid=$(systemctl show -p MainPID --value nginx.service)
+              [ "$pid" != 0 ] || { echo "nginx does not run"; exit 1; }
+              kill -KILL "$pid"
+              for _ in $(seq 30); do
+                sleep 1
+                now=$(systemctl show -p MainPID --value nginx.service)
+                if [ "$now" != 0 ] && [ "$now" != "$pid" ] && systemctl is-active --quiet nginx; then return 0; fi
+              done
+              return 1
+            }
+            killed || { systemctl status --no-pager nginx || true; echo "nginx is not running 30 s after its kill"; exit 1; }
+            [ "$(systemctl show -p NRestarts --value nginx.service)" -ge 1 ]
+            mv "$dropin" /tmp/dropin
+            systemctl daemon-reload
+            if killed; then echo "nginx ran again with Ubuntu'"'"'s own unit: the test proves nothing"; exit 1; fi
+            systemctl reset-failed nginx
+            mv /tmp/dropin "$dropin"
+            systemctl daemon-reload
+            systemctl start nginx
+
+            printf "%s\n" "[Service]" "ExecStart=/bin/sleep infinity" "" "[Install]" "Alias=mysql.service" > /etc/systemd/system/mariadb.service
+            printf "%s\n" "[Service]" "ExecStart=/bin/sleep infinity" > /etc/systemd/system/postgresql@.service
+            systemctl daemon-reload
+            systemctl enable --quiet mariadb.service
+            systemctl start postgresql@18-ci.service
+            systemctl list-unit-files --no-legend mysql.service mariadb.service postgresql@.service || true
+            bash /tmp/step
+            for unit in mariadb.service postgresql@.service; do
+              cmp "/etc/systemd/system/$unit.d/eeploi-restart.conf" "$dropin"
+            done
+            [ ! -e /etc/systemd/system/mysql.service.d ] || { echo "a drop-in for the alias mysql.service"; exit 1; }
+            [ "$(systemctl show -p Restart --value postgresql@18-ci.service)" = on-failure ]
+            bash /tmp/check
+            pg=/etc/systemd/system/postgresql@.service.d/eeploi-restart.conf
+            rm "$pg"; fails "no drop-in for the cluster template" "$pg: not the drop-in step 10 writes"
+            mv "$pg" /tmp/pg
+            systemctl daemon-reload
+            cp -p /tmp/pg "$pg"
+            fails "the template'"'"'s drop-in not in the cluster'"'"'s unit" "postgresql@18-ci.service: Restart no, not on-failure"
+            systemctl stop postgresql@18-ci.service
+            systemctl disable --quiet mariadb.service
+            rm -r /etc/systemd/system/mariadb.service /etc/systemd/system/mariadb.service.d \
+              /etc/systemd/system/postgresql@.service /etc/systemd/system/postgresql@.service.d
+            systemctl daemon-reload
+            bash /tmp/check'
+
+      # D-38: journald keeps at most 500 MB. Step 9 restarts journald for a new or changed drop-in,
+      # and then journald says its new cap, and not for the same drop-in. The check fails with another
+      # line in the drop-in, another owner, another mode, a link to the same lines, and a drop-in read
+      # after it with another cap; after each, the step puts it right again (the last, without that
+      # drop-in).
+      - name: journald, at most 500 MB
+        run: |
+          docker exec twice bash -euc '
+            journal=/etc/systemd/journald.conf.d/60-eeploi.conf
+            bin/render.sh --step stack/09-logs.sh > /tmp/step
+            bin/render.sh --check stack/09-logs.sh > /tmp/check
+            pid() { systemctl show -p MainPID --value systemd-journald.service; }
+            mkdir -p /var/log/journal
+            rm "$journal"
+            before=$(pid)
+            bash /tmp/step
+            [ "$(pid)" != "$before" ] || { echo "journald did not restart for a new drop-in"; exit 1; }
+            sleep 1
+            journalctl --no-pager -b -u systemd-journald.service | grep -E "Journal .* max 500\.0M" \
+              || { journalctl --no-pager -b -u systemd-journald.service | tail -n 20; echo "journald does not say max 500.0M"; exit 1; }
+            before=$(pid)
+            bash /tmp/step
+            [ "$(pid)" = "$before" ] || { echo "journald restarted for the same drop-in"; exit 1; }
+            bash /tmp/check
+            fails() {
+              if bash /tmp/check 2> /tmp/out; then echo "check passed with $1"; exit 1; fi
+              grep -qxF "$2" /tmp/out || { echo "check with $1, not: $2"; cat /tmp/out; exit 1; }
+              rm -f /etc/systemd/journald.conf.d/zz-test.conf
+              bash /tmp/step
+              bash /tmp/check
+            }
+            echo "SystemKeepFree=1G" >> "$journal"; fails "a line more" "$journal: not the drop-in step 9 writes"
+            chown nobody "$journal"; fails "another owner" "$journal: not a file, root'"'"'s, 0644"
+            chmod 664 "$journal"; fails "mode 664" "$journal: not a file, root'"'"'s, 0644"
+            mv "$journal" /tmp/journal; ln -s /tmp/journal "$journal"; fails "a link" "$journal: not a file, root'"'"'s, 0644"
+            [ ! -L "$journal" ] || { echo "the step left the link"; exit 1; }
+            printf "%s\n" "[Journal]" "SystemMaxUse = 4G" > /etc/systemd/journald.conf.d/zz-test.conf
+            fails "a drop-in read after it" "journald: SystemMaxUse 4G, not 500M"'
+
+      # D-38: step 7's check fails without either line of its kernel sysctl file, with kernel.panic 0
+      # and with fs.suid_dumpable 2 (as apport sets it); after each, the step puts it right again.
+      - name: step 7, panics and setuid dumps
+        run: |
+          docker exec twice bash -euc '
+            bin/render.sh --step stack/07-updates.sh > /tmp/step
+            bin/render.sh --check stack/07-updates.sh > /tmp/check
+            fails() {
+              if bash /tmp/check 2> /tmp/out; then echo "check passed with $1"; exit 1; fi
+              grep -qxF "$2" /tmp/out || { echo "check with $1, not: $2"; cat /tmp/out; exit 1; }
+              bash /tmp/step > /dev/null
+              bash /tmp/check
+            }
+            bash /tmp/check
+            for setting in "kernel.panic = 10" "fs.suid_dumpable = 0"; do
+              grep -vxF "$setting" /etc/sysctl.d/60-eeploi-kernel.conf > /tmp/kernel.conf
+              cp /tmp/kernel.conf /etc/sysctl.d/60-eeploi-kernel.conf
+              fails "no $setting" "60-eeploi-kernel.conf: not $setting"
+            done
+            echo 0 > /proc/sys/kernel/panic; fails "kernel.panic 0" "/proc/sys/kernel/panic is not 10"
+            echo 2 > /proc/sys/fs/suid_dumpable; fails "fs.suid_dumpable 2" "/proc/sys/fs/suid_dumpable is not 0"'
 
       # Every check runs on its own, as the helper runs it, and leaves /etc, fail2ban and nginx as
       # they were, passing or not (bin/checks-read-only.sh). A failing check stops at its failing
@@ -1085,7 +1279,9 @@ jobs:
           ls -l "$RUNNER_TEMP/www/v99.0.0"
 
       # A fresh container of the OS with what a cloud image brings that the steps use: systemd, SSH, sudo,
-      # logrotate, cloud-init. Before the first boot: a user of the image's own in sudo, which the
+      # logrotate, cloud-init; and what the clean baseline purges (D-32): ubuntu-server, with apport
+      # and multipath-tools, and udisks2, with apport running as on a server (a container skips it),
+      # so core dumps pipe to apport. Before the first boot: a user of the image's own in sudo, which the
       # clean baseline deletes (first-boot/00-image.sh, D-32); the deploy user with CI's key; and the
       # helper where the user data's download leaves it, as {helper_download} is eeploi's to render.
       # The release built above, served over HTTPS on localhost with a certificate the server trusts.
@@ -1095,7 +1291,8 @@ jobs:
       # step, then every check, and ends "result ok", with the helper's state of the release. The
       # first boot sends the six step reports, each once (their arrival order isn't promised), to a
       # fake eeploi that never answers them, then one report, the host keys, and no failure; first-boot.conf is gone, the
-      # image's user too, and after the first boot's updates no update waits. Then eeploi's swap check fails with
+      # image's user too, and after the first boot's updates no update waits. What apt would autoremove
+      # before it is kept for the job below. Then eeploi's swap check fails with
       # the swap off and with another swappiness, and the step puts both right.
       - name: server, built
         run: |
@@ -1104,6 +1301,9 @@ jobs:
           FROM $OS_IMAGE
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
                 openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init curl minisign cron
+          RUN DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ubuntu-server udisks2 \
+            && mkdir -p /etc/systemd/system/apport.service.d \
+            && printf '[Unit]\nConditionVirtualization=\n' > /etc/systemd/system/apport.service.d/ci.conf
           CMD ["/sbin/init"]
           DOCKERFILE
           # eeploi's swap file (first-boot/00-swap.sh) on the runner's own disk: swapon refuses a file on
@@ -1155,6 +1355,9 @@ jobs:
                   self.end_headers()
           http.server.ThreadingHTTPServer((\"127.0.0.1\", 8099), Handler).serve_forever()"
             RENDER_ADMIN=none RENDER_REPORT_URL=http://127.0.0.1:8099/report bin/render.sh --bootstrap > /root/user-data.sh
+            systemctl is-active apport.service
+            grep "^|/usr/share/apport/" /proc/sys/kernel/core_pattern
+            apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-before
             timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:8099/; do sleep 1; done"
             # A hang shows what waits: the processes, systemd jobs and the last dpkg lines.
             timeout 1380 bash /root/user-data.sh > /root/user-data.log 2>&1 || { rc=$?; cat /root/user-data.log
@@ -1737,6 +1940,47 @@ jobs:
             [ -n "$found" ] || { echo "systemd-analyze verify found no cycle with cron before nginx: the test proves nothing"; exit 1; }
             echo "with cron before nginx:"
             echo "$found"'
+
+      # D-32: the clean baseline purged ubuntu-server, udisks2, multipath-tools and apport, with what
+      # they left to autoremove: apt has nothing more to autoremove than before the first boot, the
+      # packages ubuntu-server held stay, apport's stop set core_pattern back to the kernel's own,
+      # and fs.suid_dumpable is 0 (D-38). D-38: the database's main process, killed, runs again within
+      # 60 s (PostgreSQL's cluster unit has Restart=no without step 10's drop-in), and logs in again.
+      - name: server, the clean baseline and a restart after a crash
+        run: |
+          docker exec server bash -euc '
+            installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
+            for pkg in ubuntu-server udisks2 multipath-tools apport-core-dump-handler apport; do
+              if installed $pkg; then echo "$pkg is installed"; exit 1; fi
+            done
+            for pkg in git vim tmux lvm2 sos software-properties-common; do
+              installed $pkg || { echo "$pkg is gone"; exit 1; }
+            done
+            apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-after
+            if LC_ALL=C comm -13 /root/autoremove-before /root/autoremove-after | grep .; then echo "left to autoremove, above"; exit 1; fi
+            [ "$(cat /proc/sys/kernel/core_pattern)" = core ]
+            [ "$(cat /proc/sys/fs/suid_dumpable)" = 0 ]
+            case "$RENDER_DATABASE" in
+              mariadb-server) unit=mariadb ;;
+              mysql-server) unit=mysql ;;
+              postgresql) unit=postgresql@18-main ;;
+            esac
+            [ "$(systemctl show -p Restart --value "$unit")" = on-failure ]
+            pid=$(systemctl show -p MainPID --value "$unit")
+            [ "$pid" != 0 ]
+            kill -KILL "$pid"
+            for _ in $(seq 60); do
+              sleep 1
+              now=$(systemctl show -p MainPID --value "$unit")
+              if [ "$now" != 0 ] && [ "$now" != "$pid" ] && systemctl is-active --quiet "$unit"; then break; fi
+            done
+            systemctl is-active --quiet "$unit" || { systemctl status --no-pager "$unit" || true; echo "$unit is not running 60 s after its kill"; exit 1; }
+            [ "$(systemctl show -p NRestarts --value "$unit")" -ge 1 ]
+            case "$RENDER_DATABASE" in
+              mariadb-server) mariadb -N -e "SELECT 1" ;;
+              mysql-server) mysql -N -e "SELECT 1" ;;
+              postgresql) runuser -u postgres -- psql -tAc "SELECT 1" ;;
+            esac'
 
       # D-8: Lynis, last, on the server as the steps and recipe-run left it: a report to find what we
       # missed, never a gate. Ubuntu's own package, so nothing from Lynis is copied here. The
