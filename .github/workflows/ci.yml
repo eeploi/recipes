@@ -915,10 +915,10 @@ jobs:
       # ci-other), snapd, multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides.
       # apport-core-dump-handler depends on apport, which depends on ci-own-a; udisks2,
       # multipath-tools, snapd and networkd-dispatcher depend on ci-own-b; fwupd depends on ci-own-c
-      # and recommends jq, udisks2 and fwupd-signed, which recommends fwupd. ci-ntp, installed by
-      # hand as chrony on a server, recommends networkd-dispatcher. Every other ci- package, jq and every
+      # and recommends jq, udisks2 and fwupd-signed. ci-ntp, installed by hand as chrony on a
+      # server, recommends networkd-dispatcher. Every other ci- package, jq and every
       # target but apport-core-dump-handler was installed as a dependency. Step 0 marks ci-tool,
-      # ci-rec, ci-base, ci-tick and jq as installed by hand, so they stay, and purges the two
+      # ci-rec, ci-base, ci-tick and jq as installed by hand, so they stay with ci-ntp, and purges the two
       # metapackages, the eight targets, then ci-own-a, ci-own-b and ci-own-c, each with a line: apt
       # has nothing more to autoremove than before. A run again purges and keeps nothing, and the
       # check passes; it fails with snapd, fwupd, fwupd-signed or networkd-dispatcher back.
@@ -940,9 +940,8 @@ jobs:
             stand_in apport ci-own-a
             for pkg in udisks2 multipath-tools snapd networkd-dispatcher; do stand_in $pkg ci-own-b; done
             stand_in fwupd ci-own-c "jq, fwupd-signed, udisks2"
-            stand_in fwupd-signed "" fwupd
             stand_in ci-ntp "" networkd-dispatcher
-            for pkg in ci-tool ci-rec ci-base ci-own-a ci-own-b ci-own-c jq; do stand_in $pkg; done
+            for pkg in ci-tool ci-rec ci-base ci-own-a ci-own-b ci-own-c jq fwupd-signed; do stand_in $pkg; done
             dpkg -i /tmp/debs/*.deb > /dev/null
             apt-mark auto ci-tool ci-rec ci-base ci-tick ci-own-a ci-own-b ci-own-c apport multipath-tools snapd udisks2 \
               fwupd fwupd-signed jq networkd-dispatcher > /dev/null
@@ -960,25 +959,24 @@ jobs:
               fwupd fwupd-signed networkd-dispatcher ci-own-a ci-own-b ci-own-c; do
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
-            for pkg in ci-tool ci-rec ci-base ci-tick jq; do
+            for pkg in ci-tool ci-rec ci-base ci-tick jq ci-ntp; do
               installed $pkg || { echo "$pkg is gone"; exit 1; }
               apt-mark showmanual | grep -qxF $pkg || { echo "$pkg is not marked as installed by hand"; exit 1; }
             done
-            installed ci-ntp || { echo "ci-ntp is gone"; exit 1; }
             left > /tmp/after
             if LC_ALL=C comm -13 /tmp/before /tmp/after | grep .; then echo "left to autoremove, above"; exit 1; fi
             bash /tmp/step > /tmp/out
             if grep -E "^(Purged|Kept) " /tmp/out; then echo "a run again purged or kept a package"; exit 1; fi
             bash /tmp/check
-            # Each back with what it depends on: the check fails on it alone.
-            for back in snapd:ci-own-b fwupd:ci-own-c fwupd-signed: networkd-dispatcher:ci-own-b; do
-              pkg=${back%%:*} dep=${back#*:}
-              dpkg -i /tmp/debs/$pkg.deb ${dep:+/tmp/debs/$dep.deb} > /dev/null
+            # Each back alone, with what it depends on: the check fails on it.
+            dpkg -i /tmp/debs/ci-own-b.deb /tmp/debs/ci-own-c.deb > /dev/null
+            for pkg in snapd fwupd fwupd-signed networkd-dispatcher; do
+              dpkg -i /tmp/debs/$pkg.deb > /dev/null
               if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with $pkg back"; exit 1; fi
               grep -qxF "installed, and could go alone: $pkg" /tmp/out || { cat /tmp/out; echo "the check failed on another line with $pkg back"; exit 1; }
-              dpkg --purge $pkg $dep > /dev/null
+              dpkg --purge $pkg > /dev/null
             done
-            dpkg --purge ci-tool ci-rec ci-base ci-tick jq ci-ntp > /dev/null
+            dpkg --purge ci-own-b ci-own-c ci-tool ci-rec ci-base ci-tick jq ci-ntp > /dev/null
             bash /tmp/check
             rm -r /tmp/debs'
 
@@ -1433,7 +1431,8 @@ jobs:
       # stop a package asks for, lets apport's stop through, as a server has none. fwupd with
       # fwupd-signed, held by ubuntu-server's Recommends, and jq by fwupd's alone; networkd-dispatcher,
       # held by chrony's Recommends, and chrony running as on a server (a container skips it), here
-      # without control of the clock, which is the runner's. Before the first
+      # without control of the clock, which is the runner's, and as a simple service: in the
+      # container chronyd fails to send its ready notice to systemd (seen in CI). Before the first
       # boot: a user of the image's own in sudo, which the clean baseline deletes (first-boot/00-image.sh, D-32); the deploy user with CI's key; and the
       # helper where the user data's download leaves it, as {helper_download} is eeploi's to render.
       # The release built above, served over HTTPS on localhost with a certificate the server trusts.
@@ -1460,7 +1459,8 @@ jobs:
             && apt-mark auto fwupd fwupd-signed jq networkd-dispatcher > /dev/null \
             && mkdir -p /etc/systemd/system/apport.service.d /etc/systemd/system/chrony.service.d \
             && printf '[Unit]\nConditionVirtualization=\n' > /etc/systemd/system/apport.service.d/ci.conf \
-            && printf '[Unit]\nConditionVirtualization=\n[Service]\nEnvironmentFile=/etc/chrony-ci\n' > /etc/systemd/system/chrony.service.d/ci.conf \
+            && printf '[Unit]\nConditionVirtualization=\n[Service]\nType=simple\nNotifyAccess=none\nEnvironmentFile=/etc/chrony-ci\n' \
+                > /etc/systemd/system/chrony.service.d/ci.conf \
             && echo 'DAEMON_OPTS="-x"' > /etc/chrony-ci \
             && printf '#!/bin/sh\ncase " $* " in *" apport"*" stop "*) exit 0 ;; esac\nexit 101\n' > /usr/sbin/policy-rc.d \
             && chmod 755 /usr/sbin/policy-rc.d
@@ -1517,7 +1517,8 @@ jobs:
             RENDER_ADMIN=none RENDER_REPORT_URL=${RENDER_REPORT_URL:-http://127.0.0.1:8099/report} bin/render.sh --bootstrap > /root/user-data.sh
             systemctl is-active apport.service
             grep "^|/usr/share/apport/" /proc/sys/kernel/core_pattern
-            systemctl is-active chrony.service || { systemctl status --no-pager chrony.service || true; exit 1; }
+            systemctl is-active --quiet chrony.service || { systemctl status --no-pager chrony.service || true
+              dmesg 2> /dev/null | grep -i "apparmor.*chrony" | tail -n 5 || true; echo "chrony is not running before the first boot"; exit 1; }
             systemctl is-enabled fwupd-refresh.timer
             # Only fwupd holds jq: without step 0 marking it, the purge of fwupd would leave it to autoremove.
             apt-get -s purge --autoremove fwupd fwupd-signed | grep -qE "^(Purg|Remv) jq " \
