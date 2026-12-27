@@ -96,11 +96,23 @@ for image_item in ubuntu-server ubuntu-server-minimal droplet-agent droplet-agen
   # shellcheck disable=SC2086 # a word a package
   DEBIAN_FRONTEND=noninteractive apt-get purge -yq $image_pkgs
 done
-# What those purges left to autoremove (ModemManager's usb-modeswitch, with the Tcl it runs on), each
-# only when it goes alone, as above; again until a round purges nothing, as one may go alone only
-# once another is gone. No plain autoremove: what the image itself left to autoremove stays.
+# What those purges left to autoremove (ModemManager's usb-modeswitch, with the Tcl it runs on), by
+# the same rule as above: all in one purge when together they go alone, as each purge reads apt's
+# cache and runs dpkg's triggers again (one by one, 44 took 7 minutes of a first boot); otherwise
+# each when it goes alone, again until a round purges nothing, as one may go alone only once
+# another is gone. No plain autoremove: what the image itself left to autoremove stays.
 image_left_after=$(image_autoremove)
 image_left=$(LC_ALL=C comm -13 <(printf '%s\n' "$image_left_before") <(printf '%s\n' "$image_left_after"))
+image_pkgs=''
+for image_pkg in $image_left; do
+  if image_installed "$image_pkg"; then image_pkgs+=" $image_pkg"; fi
+done
+# shellcheck disable=SC2086 # a word a package
+if [ -n "$image_pkgs" ] && image_alone $image_pkgs; then
+  # shellcheck disable=SC2086 # a word a package
+  DEBIAN_FRONTEND=noninteractive apt-get purge -yq $image_pkgs
+  for image_pkg in $image_pkgs; do echo "Purged $image_pkg, left behind by step 0's purges"; done
+fi
 image_purged=1
 while [ "$image_purged" = 1 ]; do
   image_purged=0
