@@ -103,15 +103,11 @@ done
 # another is gone. No plain autoremove: what the image itself left to autoremove stays.
 image_left_after=$(image_autoremove)
 image_left=$(LC_ALL=C comm -13 <(printf '%s\n' "$image_left_before") <(printf '%s\n' "$image_left_after"))
-image_pkgs=''
-for image_pkg in $image_left; do
-  if image_installed "$image_pkg"; then image_pkgs+=" $image_pkg"; fi
-done
 # shellcheck disable=SC2086 # a word a package
-if [ -n "$image_pkgs" ] && image_alone $image_pkgs; then
-  # shellcheck disable=SC2086 # a word a package
-  DEBIAN_FRONTEND=noninteractive apt-get purge -yq $image_pkgs
-  for image_pkg in $image_pkgs; do echo "Purged $image_pkg, left behind by step 0's purges"; done
+if [ -n "$image_left" ] && image_alone $image_left; then
+  DEBIAN_FRONTEND=noninteractive apt-get purge -yq $image_left
+  for image_pkg in $image_left; do echo "Purged $image_pkg, left behind by step 0's purges"; done
+  image_left=''
 fi
 image_purged=1
 while [ "$image_purged" = 1 ]; do

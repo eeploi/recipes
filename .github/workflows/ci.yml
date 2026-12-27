@@ -910,19 +910,21 @@ jobs:
             if grep "^Kept " /tmp/out; then echo "kept, above"; exit 1; fi'
 
       # D-32: the server metapackages, with stand-in packages under their names and the targets', at
-      # version 9999, as the real base-files breaks an older ubuntu-server.
-      # ubuntu-server depends on apport and multipath-tools, and on ci-tool; it recommends ci-rec,
-      # fwupd and a package not there. ubuntu-server-minimal depends on ci-base (by version, or
-      # ci-other), snapd, multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides.
-      # apport-core-dump-handler depends on apport, which depends on ci-own-a; udisks2,
+      # version 9999, as the real base-files breaks an older ubuntu-server. ubuntu-server depends on
+      # apport and multipath-tools, and on ci-tool; it recommends ci-rec, fwupd and a package not
+      # there. ubuntu-server-minimal depends on ci-base (by version, or ci-other), snapd,
+      # multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides.
+      # apport-core-dump-handler depends on apport, which depends on ci-own-a, which depends on
+      # ci-own-d (one by one, ci-own-d would go alone only in a second round); udisks2,
       # multipath-tools, snapd and networkd-dispatcher depend on ci-own-b; fwupd depends on ci-own-c
       # and recommends jq, udisks2 and fwupd-signed. ci-ntp, installed by hand as chrony on a
-      # server, recommends networkd-dispatcher. Every other ci- package, jq and every
-      # target but apport-core-dump-handler was installed as a dependency. Step 0 marks ci-tool,
-      # ci-rec, ci-base, ci-tick and jq as installed by hand, so they stay with ci-ntp, and purges the two
-      # metapackages, the eight targets, then ci-own-a, ci-own-b and ci-own-c in one purge, each with a
-      # line: apt has nothing more to autoremove than before. A run again purges and keeps nothing, and
-      # the check passes; it fails with snapd, fwupd, fwupd-signed or networkd-dispatcher back.
+      # server, recommends networkd-dispatcher. Every other ci- package, jq and every target but
+      # apport-core-dump-handler was installed as a dependency. Step 0 marks ci-tool, ci-rec,
+      # ci-base, ci-tick and jq as installed by hand, so they stay with ci-ntp, and purges the two
+      # metapackages, the eight targets, then ci-own-a, ci-own-b, ci-own-c and ci-own-d in one
+      # purge, each with a line: apt has nothing more to autoremove than before. A run again purges
+      # and keeps nothing, and the check passes; it fails with snapd, fwupd, fwupd-signed or
+      # networkd-dispatcher back.
       - name: clean baseline, the server metapackages
         run: |
           docker exec twice bash -euc '
@@ -939,12 +941,13 @@ jobs:
             stand_in ci-tick "" "" ci-clock
             stand_in apport-core-dump-handler apport
             stand_in apport ci-own-a
+            stand_in ci-own-a ci-own-d
             for pkg in udisks2 multipath-tools snapd networkd-dispatcher; do stand_in $pkg ci-own-b; done
             stand_in fwupd ci-own-c "jq, fwupd-signed, udisks2"
             stand_in ci-ntp "" networkd-dispatcher
-            for pkg in ci-tool ci-rec ci-base ci-own-a ci-own-b ci-own-c jq fwupd-signed; do stand_in $pkg; done
+            for pkg in ci-tool ci-rec ci-base ci-own-b ci-own-c ci-own-d jq fwupd-signed; do stand_in $pkg; done
             dpkg -i /tmp/debs/*.deb > /dev/null
-            apt-mark auto ci-tool ci-rec ci-base ci-tick ci-own-a ci-own-b ci-own-c apport multipath-tools snapd udisks2 \
+            apt-mark auto ci-tool ci-rec ci-base ci-tick ci-own-a ci-own-b ci-own-c ci-own-d apport multipath-tools snapd udisks2 \
               fwupd fwupd-signed jq networkd-dispatcher > /dev/null
             installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
             left() { apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort; }
@@ -954,12 +957,13 @@ jobs:
             bash /tmp/step > /tmp/out
             expected="Purged ci-own-a, left behind by step 0'"'"'s purges
           Purged ci-own-b, left behind by step 0'"'"'s purges
-          Purged ci-own-c, left behind by step 0'"'"'s purges"
+          Purged ci-own-c, left behind by step 0'"'"'s purges
+          Purged ci-own-d, left behind by step 0'"'"'s purges"
             [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "$expected" ] || { cat /tmp/out; echo "not the lines expected"; exit 1; }
-            grep -qxF "Commandline: apt-get purge -yq ci-own-a ci-own-b ci-own-c" /var/log/apt/history.log \
+            grep -qxF "Commandline: apt-get purge -yq ci-own-a ci-own-b ci-own-c ci-own-d" /var/log/apt/history.log \
               || { grep "^Commandline: " /var/log/apt/history.log | tail -n 5; echo "the leftovers went in more than one purge"; exit 1; }
             for pkg in ubuntu-server ubuntu-server-minimal apport-core-dump-handler apport udisks2 multipath-tools snapd \
-              fwupd fwupd-signed networkd-dispatcher ci-own-a ci-own-b ci-own-c; do
+              fwupd fwupd-signed networkd-dispatcher ci-own-a ci-own-b ci-own-c ci-own-d; do
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
             for pkg in ci-tool ci-rec ci-base ci-tick jq ci-ntp; do
