@@ -910,15 +910,18 @@ jobs:
 
       # D-32: the server metapackages, with stand-in packages under their names and the targets', at
       # version 9999, as the real base-files breaks an older ubuntu-server.
-      # ubuntu-server depends on apport and multipath-tools, and on ci-tool; it recommends ci-rec and
-      # a package not there. ubuntu-server-minimal depends on ci-base (by version, or ci-other), snapd,
-      # multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides.
+      # ubuntu-server depends on apport and multipath-tools, and on ci-tool; it recommends ci-rec,
+      # fwupd and a package not there. ubuntu-server-minimal depends on ci-base (by version, or
+      # ci-other), snapd, multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides.
       # apport-core-dump-handler depends on apport, which depends on ci-own-a; udisks2,
-      # multipath-tools and snapd depend on ci-own-b. Every ci- package and every target but
-      # apport-core-dump-handler was installed as a dependency. Step 0 marks ci-tool, ci-rec, ci-base
-      # and ci-tick as installed by hand, so they stay, and purges the two metapackages, the five
-      # targets, then ci-own-a and ci-own-b, each with a line: apt has nothing more to autoremove than
-      # before. A run again purges and keeps nothing, and the check passes; it fails with snapd back.
+      # multipath-tools, snapd and networkd-dispatcher depend on ci-own-b; fwupd depends on ci-own-c
+      # and recommends jq, udisks2 and fwupd-signed, which recommends fwupd. ci-ntp, installed by
+      # hand as chrony on a server, recommends networkd-dispatcher. Every other ci- package, jq and every
+      # target but apport-core-dump-handler was installed as a dependency. Step 0 marks ci-tool,
+      # ci-rec, ci-base, ci-tick and jq as installed by hand, so they stay, and purges the two
+      # metapackages, the eight targets, then ci-own-a, ci-own-b and ci-own-c, each with a line: apt
+      # has nothing more to autoremove than before. A run again purges and keeps nothing, and the
+      # check passes; it fails with snapd, fwupd, fwupd-signed or networkd-dispatcher back.
       - name: clean baseline, the server metapackages
         run: |
           docker exec twice bash -euc '
@@ -930,15 +933,19 @@ jobs:
               if [ -n "${4:-}" ]; then echo "Provides: $4" >> /tmp/debs/$1/DEBIAN/control; fi
               dpkg-deb -b --root-owner-group /tmp/debs/$1 /tmp/debs/$1.deb > /dev/null
             }
-            stand_in ubuntu-server "apport, multipath-tools, ci-tool" "ci-rec, ci-missing"
+            stand_in ubuntu-server "apport, multipath-tools, ci-tool" "ci-rec, fwupd, ci-missing"
             stand_in ubuntu-server-minimal "ci-base (>= 1.0) | ci-other, snapd, multipath-tools, ci-none | ci-clock"
             stand_in ci-tick "" "" ci-clock
             stand_in apport-core-dump-handler apport
             stand_in apport ci-own-a
-            for pkg in udisks2 multipath-tools snapd; do stand_in $pkg ci-own-b; done
-            for pkg in ci-tool ci-rec ci-base ci-own-a ci-own-b; do stand_in $pkg; done
+            for pkg in udisks2 multipath-tools snapd networkd-dispatcher; do stand_in $pkg ci-own-b; done
+            stand_in fwupd ci-own-c "jq, fwupd-signed, udisks2"
+            stand_in fwupd-signed "" fwupd
+            stand_in ci-ntp "" networkd-dispatcher
+            for pkg in ci-tool ci-rec ci-base ci-own-a ci-own-b ci-own-c jq; do stand_in $pkg; done
             dpkg -i /tmp/debs/*.deb > /dev/null
-            apt-mark auto ci-tool ci-rec ci-base ci-tick ci-own-a ci-own-b apport multipath-tools snapd udisks2 > /dev/null
+            apt-mark auto ci-tool ci-rec ci-base ci-tick ci-own-a ci-own-b ci-own-c apport multipath-tools snapd udisks2 \
+              fwupd fwupd-signed jq networkd-dispatcher > /dev/null
             installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
             left() { apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort; }
             left > /tmp/before
@@ -946,24 +953,32 @@ jobs:
             bin/render.sh --check first-boot/00-image.sh > /tmp/check
             bash /tmp/step > /tmp/out
             expected="Purged ci-own-a, left behind by step 0'"'"'s purges
-          Purged ci-own-b, left behind by step 0'"'"'s purges"
+          Purged ci-own-b, left behind by step 0'"'"'s purges
+          Purged ci-own-c, left behind by step 0'"'"'s purges"
             [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "$expected" ] || { cat /tmp/out; echo "not the lines expected"; exit 1; }
-            for pkg in ubuntu-server ubuntu-server-minimal apport-core-dump-handler apport udisks2 multipath-tools snapd ci-own-a ci-own-b; do
+            for pkg in ubuntu-server ubuntu-server-minimal apport-core-dump-handler apport udisks2 multipath-tools snapd \
+              fwupd fwupd-signed networkd-dispatcher ci-own-a ci-own-b ci-own-c; do
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
-            for pkg in ci-tool ci-rec ci-base ci-tick; do
+            for pkg in ci-tool ci-rec ci-base ci-tick jq; do
               installed $pkg || { echo "$pkg is gone"; exit 1; }
               apt-mark showmanual | grep -qxF $pkg || { echo "$pkg is not marked as installed by hand"; exit 1; }
             done
+            installed ci-ntp || { echo "ci-ntp is gone"; exit 1; }
             left > /tmp/after
             if LC_ALL=C comm -13 /tmp/before /tmp/after | grep .; then echo "left to autoremove, above"; exit 1; fi
             bash /tmp/step > /tmp/out
             if grep -E "^(Purged|Kept) " /tmp/out; then echo "a run again purged or kept a package"; exit 1; fi
             bash /tmp/check
-            dpkg -i /tmp/debs/snapd.deb /tmp/debs/ci-own-b.deb > /dev/null
-            if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with snapd back"; exit 1; fi
-            grep -qxF "installed, and could go alone: snapd" /tmp/out || { cat /tmp/out; echo "the check failed on another line with snapd back"; exit 1; }
-            dpkg --purge snapd ci-own-b ci-tool ci-rec ci-base ci-tick > /dev/null
+            # Each back with what it depends on: the check fails on it alone.
+            for back in snapd:ci-own-b fwupd:ci-own-c fwupd-signed: networkd-dispatcher:ci-own-b; do
+              pkg=${back%%:*} dep=${back#*:}
+              dpkg -i /tmp/debs/$pkg.deb ${dep:+/tmp/debs/$dep.deb} > /dev/null
+              if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with $pkg back"; exit 1; fi
+              grep -qxF "installed, and could go alone: $pkg" /tmp/out || { cat /tmp/out; echo "the check failed on another line with $pkg back"; exit 1; }
+              dpkg --purge $pkg $dep > /dev/null
+            done
+            dpkg --purge ci-tool ci-rec ci-base ci-tick jq ci-ntp > /dev/null
             bash /tmp/check
             rm -r /tmp/debs'
 
@@ -1415,7 +1430,10 @@ jobs:
       # logrotate, cloud-init; and what the clean baseline purges (D-32): ubuntu-server, with apport
       # and multipath-tools, and udisks2, with apport running as on a server (a container skips it),
       # so core dumps pipe to apport; the image's policy-rc.d, which holds back every service start and
-      # stop a package asks for, lets apport's stop through, as a server has none. Before the first
+      # stop a package asks for, lets apport's stop through, as a server has none. fwupd with
+      # fwupd-signed, held by ubuntu-server's Recommends, and jq by fwupd's alone; networkd-dispatcher,
+      # held by chrony's Recommends, and chrony running as on a server (a container skips it), here
+      # without control of the clock, which is the runner's. Before the first
       # boot: a user of the image's own in sudo, which the clean baseline deletes (first-boot/00-image.sh, D-32); the deploy user with CI's key; and the
       # helper where the user data's download leaves it, as {helper_download} is eeploi's to render.
       # The release built above, served over HTTPS on localhost with a certificate the server trusts.
@@ -1438,8 +1456,12 @@ jobs:
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
                 openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init curl minisign cron
           RUN DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ubuntu-server udisks2 apport-core-dump-handler \
-            && mkdir -p /etc/systemd/system/apport.service.d \
+                fwupd fwupd-signed jq chrony networkd-dispatcher \
+            && apt-mark auto fwupd fwupd-signed jq networkd-dispatcher > /dev/null \
+            && mkdir -p /etc/systemd/system/apport.service.d /etc/systemd/system/chrony.service.d \
             && printf '[Unit]\nConditionVirtualization=\n' > /etc/systemd/system/apport.service.d/ci.conf \
+            && printf '[Unit]\nConditionVirtualization=\n[Service]\nEnvironmentFile=/etc/chrony-ci\n' > /etc/systemd/system/chrony.service.d/ci.conf \
+            && echo 'DAEMON_OPTS="-x"' > /etc/chrony-ci \
             && printf '#!/bin/sh\ncase " $* " in *" apport"*" stop "*) exit 0 ;; esac\nexit 101\n' > /usr/sbin/policy-rc.d \
             && chmod 755 /usr/sbin/policy-rc.d
           CMD ["/sbin/init"]
@@ -1495,13 +1517,18 @@ jobs:
             RENDER_ADMIN=none RENDER_REPORT_URL=${RENDER_REPORT_URL:-http://127.0.0.1:8099/report} bin/render.sh --bootstrap > /root/user-data.sh
             systemctl is-active apport.service
             grep "^|/usr/share/apport/" /proc/sys/kernel/core_pattern
+            systemctl is-active chrony.service || { systemctl status --no-pager chrony.service || true; exit 1; }
+            systemctl is-enabled fwupd-refresh.timer
+            # Only fwupd holds jq: without step 0 marking it, the purge of fwupd would leave it to autoremove.
+            apt-get -s purge --autoremove fwupd fwupd-signed | grep -qE "^(Purg|Remv) jq " \
+              || { apt-get -s purge --autoremove fwupd fwupd-signed; echo "the purge of fwupd leaves jq installed: the test proves nothing"; exit 1; }
             # The purge of the handler alone would install another package or take apport.
             apt-get -s purge apport-core-dump-handler | grep -qE "^(Inst |Purg apport )" \
               || { apt-get -s purge apport-core-dump-handler; echo "the handler goes alone: the test proves nothing"; exit 1; }
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-before
             # What ubuntu-server holds, but the packages step 0 purges; and where the dpkg log ends.
             dpkg-query -W -f "\${Depends}" ubuntu-server | tr ",|" "\n" | awk "{ sub(/:.*/, \"\", \$1); print \$1 }" | while read -r pkg; do
-              case " udisks2 multipath-tools apport-core-dump-handler apport snapd " in *" $pkg "*) continue ;; esac
+              case " udisks2 multipath-tools apport-core-dump-handler apport snapd fwupd fwupd-signed networkd-dispatcher " in *" $pkg "*) continue ;; esac
               if [ -n "$pkg" ] && [ "$(dpkg-query -W -f "\${db:Status-Status}" "$pkg" 2> /dev/null)" = installed ]; then echo "$pkg"; fi
             done > /root/held-before
             wc -l < /var/log/dpkg.log > /root/dpkg-lines-before
@@ -2095,10 +2122,12 @@ jobs:
             echo "with cron before nginx:"
             echo "$found"'
 
-      # D-32: the clean baseline purged ubuntu-server, udisks2, multipath-tools and apport, with what
-      # they left to autoremove: apt has nothing more to autoremove than before the first boot, every
-      # other package ubuntu-server held stays and dpkg removed none of them meanwhile (step 1 puts
-      # git back, for one), apport and its handler went in one purge, so neither systemd-coredump nor
+      # D-32: the clean baseline purged ubuntu-server, udisks2, multipath-tools, apport, fwupd with
+      # fwupd-signed (fwupd-refresh.timer is gone) and networkd-dispatcher, with what they left to
+      # autoremove: apt has nothing more to autoremove than before the first boot, every other package
+      # ubuntu-server held stays and dpkg removed none of them meanwhile (step 1 puts git back, for
+      # one), jq stays, marked as installed by hand, chrony stays and runs, apport and its handler
+      # went in one purge, so neither systemd-coredump nor
       # python3-zstandard was installed in their place, apport's stop set core_pattern back to the kernel's own,
       # and fs.suid_dumpable is 0 (D-38). D-38: the database's main process, killed, runs again within
       # 60 s (PostgreSQL's cluster unit has Restart=no without step 10's drop-in), and logs in again.
@@ -2107,9 +2136,10 @@ jobs:
         run: |
           docker exec server bash -euc '
             installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
-            for pkg in ubuntu-server udisks2 multipath-tools apport-core-dump-handler apport; do
+            for pkg in ubuntu-server udisks2 multipath-tools apport-core-dump-handler apport fwupd fwupd-signed networkd-dispatcher; do
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
+            [ "$(systemctl show -p LoadState --value fwupd-refresh.timer)" = not-found ] || { echo "fwupd-refresh.timer is there"; exit 1; }
             grep -E "^(Purged|Kept) " /root/user-data.log || true
             tail -n +"$(( $(cat /root/dpkg-lines-before) + 1 ))" /var/log/dpkg.log > /root/dpkg-since
             awk "\$3 == \"install\" { sub(/:.*/, \"\", \$4); print \$4 }" /root/dpkg-since | LC_ALL=C sort -u > /root/installed
@@ -2121,7 +2151,9 @@ jobs:
             while read -r pkg; do
               installed $pkg || { echo "$pkg is gone"; exit 1; }
               if grep -qxF "$pkg" /root/removed; then echo "$pkg was removed in the first boot"; exit 1; fi
-            done < /root/held-before
+            done < <(cat /root/held-before; echo jq; echo chrony)
+            apt-mark showmanual | grep -qxF jq || { echo "jq is not marked as installed by hand"; exit 1; }
+            systemctl is-active --quiet chrony.service || { systemctl status --no-pager chrony.service || true; echo "chrony is not running"; exit 1; }
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-after
             if LC_ALL=C comm -13 /root/autoremove-before /root/autoremove-after | grep .; then echo "left to autoremove, above"; exit 1; fi
             [ "$(cat /proc/sys/kernel/core_pattern)" = core ]

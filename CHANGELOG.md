@@ -6,6 +6,13 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.21.0
+
+### Changed
+
+- The clean baseline (step 0) also purges fwupd and fwupd-signed in one purge, and networkd-dispatcher, each when installed and it goes alone, then what they leave to autoremove, as for the other packages a server doesn't use (D-32, D-38). fwupd, which updates the hardware's firmware (on a cloud server the provider's), took 44 MB while it ran, which it does on demand, such as for `fwupd-refresh.timer`'s check for new firmware data; `ubuntu-server` recommends it, so step 0 marked it as installed by hand and kept it. networkd-dispatcher (16 MB, always running) runs hook scripts as a network link goes up or down; it is held by chrony's Recommends alone, and its only hook is chrony's, which marks chrony's sources online or offline. chrony stays and keeps polling its sources without it; after a network outage it picks up again at its next poll instead of at once. jq, which only fwupd may hold, is marked as installed by hand before fwupd's purge, so it stays. Its check also fails on fwupd, fwupd-signed or networkd-dispatcher installed that could go alone, fwupd with fwupd-signed as one (`installed, and could go alone: <packages>`). A server built earlier keeps them.
+- CI: the clean baseline's stand-ins add fwupd, which recommends jq, udisks2 and fwupd-signed, and networkd-dispatcher, which a package standing in for chrony recommends: step 0 purges them and fwupd's leftover, jq stays, marked as installed by hand, and the check fails with snapd, fwupd, fwupd-signed or networkd-dispatcher back. The server image has fwupd, fwupd-signed and jq as ubuntu-server's Recommends bring them, and chrony running (a container skips it; here without control of the runner's clock) with networkd-dispatcher: after the first boot fwupd, fwupd-signed and networkd-dispatcher are gone, `fwupd-refresh.timer` with them, jq stays, marked as installed by hand, chrony stays and runs, and none of them was removed in between.
+
 ## 0.20.0
 
 ### Changed
