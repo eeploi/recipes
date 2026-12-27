@@ -1,10 +1,11 @@
 # 0. The image's extras go, so every server starts the same whatever its provider's image brought
 #    (D-32: the users the image made, with cloud-init's sudo rule for them; DigitalOcean's
 #    droplet-agent, its keyring, apt source and pin; ModemManager; the server metapackages, then
-#    udisks2, multipath-tools, apport and snapd; what those purges leave to autoremove; swap files;
-#    sysctl files no package owns; no key fingerprints of a deleted default user in cloud-init's boot.
+#    udisks2, multipath-tools, apport, snapd, fwupd and networkd-dispatcher; what those purges leave
+#    to autoremove; swap files; sysctl files no package owns; no key fingerprints of a deleted
+#    default user in cloud-init's boot.
 #    Kept: cloud-init, the network config, the provider's apt mirror, every other package the
-#    metapackages held, and what the image itself left to autoremove.
+#    metapackages held, jq, and what the image itself left to autoremove.
 #    The users deleted are recorded in /etc/eeploi/image-users. Users go only before the helper's
 #    first good run of the recipes (its state) and while there is no record: on a server eeploi set
 #    up, any user is eeploi's or the owner's).
@@ -42,17 +43,22 @@ image_alone() {
 }
 image_autoremove() { apt-get -s autoremove | awk '$1 == "Remv" || $1 == "Purg" { print $2 }' | LC_ALL=C sort; }
 image_left_before=$(image_autoremove)
-# D-32: the server metapackages go first, as they hold udisks2 (by fwupd), multipath-tools, apport
-# and snapd. Every other package one depends on or recommends is marked as installed by hand first,
-# so it stays and no autoremove takes it: on some images cloud-init, sudo and apparmor are held by
-# ubuntu-server-minimal alone. For a virtual name, each installed package that provides it. The
+# D-32: the server metapackages go first, as they hold fwupd (and by it udisks2), multipath-tools,
+# apport and snapd. Every other package one depends on or recommends is marked as installed by hand
+# first, so it stays and no autoremove takes it: on some images cloud-init, sudo and apparmor are
+# held by ubuntu-server-minimal alone. For a virtual name, each installed package that provides it. The
 # list is read into a variable first, so a dpkg-query that fails stops the step; with nothing found
 # to keep, the metapackage stays.
 # apport and its handler go in one purge, as each holds the other: apport depends on the handler or
 # systemd-coredump, so the handler's purge alone would install systemd-coredump. apport's unit stops
 # first, which sets core_pattern back to the kernel's own: in their purge, dpkg may remove apport
 # before the handler's stop of the unit, which then can't run apport to do it.
-image_targets='udisks2 multipath-tools apport-core-dump-handler+apport snapd'
+# fwupd and fwupd-signed, its signed EFI part, go in one purge, so neither stays without the other.
+# jq, which only fwupd may hold, is marked as installed by hand first, so it stays: a tool, no
+# daemon, which an owner's scripts may use.
+# networkd-dispatcher is held by chrony's Recommends: chrony stays, and polls its sources without
+# the hook that marks them online or offline as the network goes up or down.
+image_targets='udisks2 multipath-tools apport-core-dump-handler+apport snapd fwupd+fwupd-signed networkd-dispatcher'
 image_providers() {
   dpkg-query -W -f '${db:Status-Status} ${Package} ${Provides}\n' \
     | awk -v name="$1" '$1 == "installed" { for (i = 3; i <= NF; i++) { p = $i; sub(/,$/, "", p); if (p == name) print $2 } }'
@@ -82,6 +88,9 @@ for image_item in ubuntu-server ubuntu-server-minimal droplet-agent droplet-agen
       ;;
     *apport*)
       if systemctl is-active --quiet apport.service; then systemctl stop apport.service; fi
+      ;;
+    fwupd | "fwupd "*)
+      if image_installed jq; then apt-mark manual jq > /dev/null; fi
       ;;
   esac
   # shellcheck disable=SC2086 # a word a package
