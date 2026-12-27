@@ -10,7 +10,7 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ### Changed
 
-- The clean baseline (step 0) purges what its purges leave to autoremove in one purge, when together they go alone, so a first boot is minutes faster: one by one, each purge read apt's cache and ran dpkg's triggers again, and 44 such packages took 7.4 of a 15-minute first boot (D-32). When they can't go together, each goes on its own when it goes alone, again until a round purges nothing, as before. The same packages go and stay, with the same lines, by the same rule; only packages that need each other, of which none went alone before, now go together. No plain autoremove, and no check, as before.
+- The clean baseline (step 0) purges what its purges leave to autoremove in one purge, when together they go alone, so a first boot is minutes faster: one by one, each purge read apt's cache and ran dpkg's triggers again, and 44 such packages took 7.4 of a 15-minute first boot (D-32). When they can't go together, each goes on its own when it goes alone, again until a round purges nothing, as before. The same packages go and stay, with the same lines, by the same rule; only packages that need each other, of which none went alone before, now go too, when the whole set goes in one purge; when it can't, they stay, as before. No plain autoremove, and no check, as before.
 - CI: the stand-ins' leftovers, one of which went alone only in a second round, go in one purge (apt's history log), and a set that can't go together goes one by one with the same lines; on the server image, what the clean baseline leaves to autoremove goes in one purge.
 
 ## 0.20.0
