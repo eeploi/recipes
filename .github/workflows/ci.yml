@@ -748,8 +748,8 @@ jobs:
             sed -i "/delaycompress/d" "$r"; rotation "a line less" "$r: not the rotation step 8 writes"
             chown nobody "$r"; rotation "another owner" "$r: not a file, root'\''s, 0644"
             chmod 664 "$r"; rotation "mode 664" "$r: not a file, root'\''s, 0644"
-            chmod 755 /var/log/nginx; rotation "a log folder of 0755" "/var/log/nginx: not a folder, root'\''s and www-data'\''s, 0710"
-            chgrp adm /var/log/nginx; rotation "a log folder of group adm" "/var/log/nginx: not a folder, root'\''s and www-data'\''s, 0710"
+            chmod 755 /var/log/nginx; rotation "a log folder of 0755" "/var/log/nginx: not a folder, root'\''s and nginx'\''s, 0710"
+            chgrp adm /var/log/nginx; rotation "a log folder of group adm" "/var/log/nginx: not a folder, root'\''s and nginx'\''s, 0710"
             mkdir /etc/nginx/eeploi.prev
             if bash /tmp/check-08 2> /tmp/out-08; then echo "08 check passed with a copy left aside"; exit 1; fi
             grep -qxF "an old nginx config is left aside (/etc/nginx/eeploi.prev)" /tmp/out-08
@@ -1845,8 +1845,8 @@ jobs:
       # ssl_reject_handshake, or with a certificate in it; with Ubuntu's server_tokens line back in
       # nginx.conf, or a server block that turns it on again (in any case), not with one in a comment;
       # with a second client_max_body_size in http {}, or without 16m in eeploi-uploads.conf (another
-      # value, the line in a comment, no file), not with another value in a server block. nginx.org's
-      # temp folders are www-data's, the workers' user.
+      # value, the line in a comment, no file), not with another value in a server block. nginx's
+      # workers run as nginx.
       # The real IP check fails without the header line, without a range, or with a line nginx refuses.
       - name: server, the nginx catch-all
         run: |
@@ -1886,7 +1886,7 @@ jobs:
             sed -i "s/^/# /" "$u"; fails "the line in a comment" "from eeploi-uploads.conf"
             rm "$u"; fails "no eeploi-uploads.conf" "from eeploi-uploads.conf"
             bash /root/nginx-check
-            [ "$(stat -c %U /var/cache/nginx/client_temp)" = www-data ]
+            [ "$(ps -o user= --ppid "$(cat /run/nginx.pid)" | sort -u)" = nginx ]
             bin/render.sh --check stack/08-real-ip.sh > /root/real-ip-check
             bash /root/real-ip-check
             c=/etc/nginx/conf.d/cloudflare.conf
@@ -1900,7 +1900,7 @@ jobs:
 
       # D-35: step 8's own rotation of nginx's logs (its check's cases are in the always steps'
       # container, above). A site's logs as eeploi-helper names them, on a test port: after a rotation every nginx process writes to the
-      # new logs, not to the ones rotated, and they are www-data's and adm's, 0640; the next rotation
+      # new logs, not to the ones rotated, and they are nginx's and adm's, 0640; the next rotation
       # compresses the one before, and after 15 rotations 14 are kept. A site user reads none of a
       # site's logs, new or rotated, nor lists their folder.
       - name: server, nginx's log rotation
@@ -1934,7 +1934,7 @@ jobs:
             rotate
             for f in "$a" "$e"; do
               [ -s "$f.1" ] || { echo "$f was not rotated"; exit 1; }
-              [ "$(stat -c "%U:%G %a" "$f")" = "www-data:adm 640" ] || { stat -c "%U:%G %a %n" "$f"; echo "$f: not www-data'"'"'s and adm'"'"'s, 0640"; exit 1; }
+              [ "$(stat -c "%U:%G %a" "$f")" = "nginx:adm 640" ] || { stat -c "%U:%G %a %n" "$f"; echo "$f: not nginx'"'"'s and adm'"'"'s, 0640"; exit 1; }
             done
             denied cat "$a.1"; denied cat "$e.1"
             curl -fsS -o /dev/null http://127.0.0.1:8097/
