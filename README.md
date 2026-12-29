@@ -63,4 +63,12 @@ It checks that CI passed on that commit, asks once, then builds, signs (minisign
 
 ## Contributing
 
-The [contribution guide](.github/CONTRIBUTING.md) says how. Report a security problem privately, as the [security policy](.github/SECURITY.md) says, never in a public issue. eeploi recipes is open-sourced software licensed under the [MIT license](LICENSE.md).
+Thank you for considering a contribution. The [contribution guide](.github/CONTRIBUTING.md) says how.
+
+## Security Vulnerabilities
+
+Please report a security problem privately, as the [security policy](.github/SECURITY.md) describes, never in a public issue.
+
+## License
+
+eeploi recipes is open-sourced software licensed under the [MIT license](LICENSE.md).
