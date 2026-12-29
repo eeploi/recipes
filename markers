@@ -19,7 +19,7 @@ window     stack/06-fail2ban-trusted.sh
 always     stack/07-updates.sh
 first-boot first-boot/07-upgrade.sh
 window     stack/08-real-ip.sh
-always     stack/08-nginx.sh
+always     stack/08-nginx.sh security
 always     stack/09-logs.sh
 always     stack/10-stop-order.sh
 always     stack/10-restart.sh

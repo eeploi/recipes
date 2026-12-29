@@ -688,7 +688,7 @@ jobs:
       # With a client_max_body_size of another conf.d file's own in http {}, nginx refuses
       # eeploi-uploads.conf: the step fails, /etc as it was, the file gone again. D-35: the check
       # fails on step 8's rotation of nginx's logs with 52 kept, a line less, another owner and
-      # another mode, and the step writes it again.
+      # another mode, and on a log folder of 0755 or group adm; the step puts each right again.
       - name: nginx, a refused config
         run: |
           docker exec twice bash -euc '
@@ -748,6 +748,8 @@ jobs:
             sed -i "/delaycompress/d" "$r"; rotation "a line less" "$r: not the rotation step 8 writes"
             chown nobody "$r"; rotation "another owner" "$r: not a file, root'\''s, 0644"
             chmod 664 "$r"; rotation "mode 664" "$r: not a file, root'\''s, 0644"
+            chmod 755 /var/log/nginx; rotation "a log folder of 0755" "/var/log/nginx: not a folder, root'\''s and www-data'\''s, 0710"
+            chgrp adm /var/log/nginx; rotation "a log folder of group adm" "/var/log/nginx: not a folder, root'\''s and www-data'\''s, 0710"
             mkdir /etc/nginx/eeploi.prev
             if bash /tmp/check-08 2> /tmp/out-08; then echo "08 check passed with a copy left aside"; exit 1; fi
             grep -qxF "an old nginx config is left aside (/etc/nginx/eeploi.prev)" /tmp/out-08
@@ -1899,7 +1901,8 @@ jobs:
       # D-35: step 8's own rotation of nginx's logs (its check's cases are in the always steps'
       # container, above). A site's logs as eeploi-helper names them, on a test port: after a rotation every nginx process writes to the
       # new logs, not to the ones rotated, and they are www-data's and adm's, 0640; the next rotation
-      # compresses the one before, and after 15 rotations 14 are kept.
+      # compresses the one before, and after 15 rotations 14 are kept. A site user reads none of a
+      # site's logs, new or rotated, nor lists their folder.
       - name: server, nginx's log rotation
         run: |
           docker exec server bash -euc '
@@ -1911,6 +1914,9 @@ jobs:
             systemctl reload nginx
             timeout 10 bash -c "until [ -e $a ] && [ -e $e ]; do sleep 0.2; done"
             stat -c "%U:%G %a %n" /var/log/nginx /var/log/nginx/*
+            useradd -M -N -s /usr/sbin/nologin ci-site
+            denied() { if runuser -u ci-site -- "$@" > /dev/null 2>&1; then echo "a site user can: $*"; exit 1; fi; }
+            denied cat "$a"; denied cat "$e"; denied ls /var/log/nginx
             holds() { for pid in $(pgrep -x nginx); do find "/proc/$pid/fd" -lname "$1" | grep -q . || return 1; done; }
             holds_none() { for pid in $(pgrep -x nginx); do if find "/proc/$pid/fd" -lname "$1" | grep -q .; then return 1; fi; done; }
             # Each rotation after a request and an error line, so neither log is empty.
@@ -1930,6 +1936,7 @@ jobs:
               [ -s "$f.1" ] || { echo "$f was not rotated"; exit 1; }
               [ "$(stat -c "%U:%G %a" "$f")" = "www-data:adm 640" ] || { stat -c "%U:%G %a %n" "$f"; echo "$f: not www-data'"'"'s and adm'"'"'s, 0640"; exit 1; }
             done
+            denied cat "$a.1"; denied cat "$e.1"
             curl -fsS -o /dev/null http://127.0.0.1:8097/
             [ "$(wc -l < "$a")" = 1 ] && [ "$(wc -l < "$a.1")" = 1 ] || { echo "the request went to the rotated log"; exit 1; }
             rotate
@@ -1943,6 +1950,7 @@ jobs:
             done
             stat -c "%U:%G %a %n" /var/log/nginx/*
             rm "$site" "$a"* "$e"*
+            userdel ci-site
             systemctl reload nginx'
 
       # The deploy user logs in with OpenSSH's own client, as eeploi does, with its ed25519 key: the

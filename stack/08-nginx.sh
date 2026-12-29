@@ -1,7 +1,7 @@
 # 8. nginx: eeploi's own nginx.conf (no version in its headers and error pages), room for large
 #    headers, request bodies up to 16 MB, no default site, a catch-all that refuses the TLS handshake
 #    for unknown hosts; the old config comes back when nginx refuses the new one or doesn't reload.
-#    eeploi's own rotation of nginx's logs, 14 days kept
+#    eeploi's own rotation of nginx's logs, 14 days kept, in a folder no site user enters
 STEP='8. nginx'
 # The files this step changes stay aside until nginx takes the new config, and come back if it
 # doesn't: a live server keeps serving its sites. A copy left aside by a run that was cut off is the
@@ -109,8 +109,8 @@ rm -rf "$nginx_prev"
 # D-35: nginx's log rotation, eeploi's own, written whole like nginx.conf over the package's (D-27: an
 # nginx update keeps it, and logrotate skips the package's new one, left as .dpkg-dist): every log in
 # /var/log/nginx, a site's too, daily, 14 kept, compressed but the newest, none while empty; then
-# nginx opens its logs again. nginx.org's keeps 52. A new log is www-data's, the workers' user, as
-# nginx makes it when it opens the log again.
+# nginx opens its logs again. nginx.org's keeps 52. After a rotation a new log is www-data's and
+# adm's, 0640: nginx gives it to www-data, its workers' user, anyway as it opens it again.
 # Not nginx's config, so not set aside above. Through a pipe: Ubuntu's install (uutils) refused a
 # here-document on stdin where the file was already there, as the package's is.
 cat <<'ROTATE' | install -D -m 644 /dev/stdin /etc/logrotate.d/nginx
@@ -131,3 +131,7 @@ cat <<'ROTATE' | install -D -m 644 /dev/stdin /etc/logrotate.d/nginx
     endscript
 }
 ROTATE
+# nginx makes a site's first log root's and 0644, so its folder keeps site users out: root's, and
+# only nginx's workers (www-data) may pass through it, to open their logs again after a rotation.
+chown root:www-data /var/log/nginx
+chmod 710 /var/log/nginx
