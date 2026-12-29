@@ -34,9 +34,9 @@ grep -qx 'ADMIN_KEY=ssh-ed25519 [A-Za-z0-9+/]* owner@laptop.example' "$tmp/examp
 first=$(($(grep -nx "STEP='0. Helper'" "$tmp/example" | cut -d: -f1) + 1))
 [ -z "$(sed -n "${first}p" "$tmp/example")" ] || fail '{helper_download} is not an empty line without RENDER_HELPER_VERSION'
 
-RENDER_RECIPES_VERSION=0.20.0 RENDER_PROVIDER=hetzner RENDER_HELPER_VERSION=$version RENDER_HELPER_SHA256=$HELPER_SHA256 \
+RENDER_RECIPES_VERSION=0.21.0 RENDER_PROVIDER=hetzner RENDER_HELPER_VERSION=$version RENDER_HELPER_SHA256=$HELPER_SHA256 \
   RENDER_ADMIN_KEY=$key RENDER_ADMIN_HASH=$hash RENDER_REPORT_URL=none bin/render.sh --bootstrap > "$tmp/real"
-diff <(sed -e 's/^RECIPES_VERSION=.*/RECIPES_VERSION=0.20.0/' -e 's/^PROVIDER=.*/PROVIDER=hetzner/' -e "s|^ADMIN_KEY=.*|ADMIN_KEY=$key|" \
+diff <(sed -e 's/^RECIPES_VERSION=.*/RECIPES_VERSION=0.21.0/' -e 's/^PROVIDER=.*/PROVIDER=hetzner/' -e "s|^ADMIN_KEY=.*|ADMIN_KEY=$key|" \
   -e "s|^ADMIN_HASH=.*|ADMIN_HASH=$hash|" -e 's|^REPORT_URL=.*|REPORT_URL=none|' "$tmp/example.conf") \
   <(conf "$tmp/real") || fail "first-boot.conf is not the example's with the values given"
 last=$((first + $(wc -l < "$tmp/real") - $(wc -l < "$tmp/example")))
@@ -60,7 +60,7 @@ refused 'RENDER_REPORT_URL is no web address and not none: None' RENDER_REPORT_U
 refused 'RENDER_REPORT_URL is no web address and not none: none ' RENDER_REPORT_URL='none '
 refused 'RENDER_PROVIDER is not in providers: example' RENDER_PROVIDER=example
 refused 'RENDER_PROVIDER is not in providers: hetzner' RENDER_PROVIDER=$'hetzner\nADMIN_USER=root'
-refused 'RENDER_RECIPES_VERSION is no version first-boot.conf takes: v0.20.0' RENDER_RECIPES_VERSION=v0.20.0
+refused 'RENDER_RECIPES_VERSION is no version first-boot.conf takes: v0.21.0' RENDER_RECIPES_VERSION=v0.21.0
 refused 'RENDER_HELPER_VERSION and RENDER_HELPER_SHA256: both or neither' RENDER_HELPER_VERSION="$version"
 refused 'RENDER_HELPER_VERSION and RENDER_HELPER_SHA256: both or neither' RENDER_HELPER_SHA256="$HELPER_SHA256"
 refused "RENDER_HELPER_VERSION is no version: v$version" RENDER_HELPER_VERSION="v$version" RENDER_HELPER_SHA256="$HELPER_SHA256"

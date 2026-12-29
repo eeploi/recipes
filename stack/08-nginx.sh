@@ -18,6 +18,13 @@ if [ ! -d "$nginx_prev" ]; then
   done
   mv "$nginx_prev.new" "$nginx_prev"
 fi
+# A copy whose removal was cut off may have no nginx.conf: it takes the one here, the last one nginx
+# took, so a restore never removes nginx.conf.
+if [ ! -e "$nginx_prev/etc/nginx/nginx.conf" ]; then
+  mkdir -p "$nginx_prev/etc/nginx"
+  cp -a /etc/nginx/nginx.conf "$nginx_prev/etc/nginx/nginx.conf.new"
+  mv "$nginx_prev/etc/nginx/nginx.conf.new" "$nginx_prev/etc/nginx/nginx.conf"
+fi
 # Each file comes back in one rename, so a restore cut off halfway never leaves nginx.conf missing.
 nginx_restore() {
   for f in $nginx_files; do

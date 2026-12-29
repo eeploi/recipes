@@ -1,8 +1,8 @@
 # 4. SSH: custom port, keys only, no root login, few tries, no forwarding but local (an SSH tunnel to
 #    the database), no NIST curves or SHA-1 in what it offers, host keys ed25519 and RSA only (eeploi
 #    pins the ed25519 one). 00- sorts first: sshd keeps the first value it reads, so a 50-cloud-init.conf
-#    with password login can't win. An old eeploi.conf goes. Logins only for the deploy user's own
-#    group, sudo (the owner's admin user) and eeploi-ssh (for site users' keys; nobody is in it yet).
+#    with password login can't win. Logins only for the deploy user's own group, sudo (the owner's
+#    admin user) and eeploi-ssh (for site users' keys; nobody is in it yet).
 STEP='4. SSH'
 [[ " $(id -nG "$DEPLOY_USER") " == *" $DEPLOY_USER "* ]] \
   || { echo 'the deploy user is in no group of its own name, SSH is as it was' >&2; exit 1; }
@@ -57,7 +57,7 @@ if ! sshd -t; then
   if [ -f "$SSHD_CONF.prev" ]; then mv -f "$SSHD_CONF.prev" "$SSHD_CONF"; else rm -f "$SSHD_CONF"; fi
   echo 'sshd refuses the new config, the SSH config is as it was' >&2; exit 1
 fi
-rm -f "$SSHD_CONF.prev" /etc/ssh/sshd_config.d/eeploi.conf
+rm -f "$SSHD_CONF.prev"
 # Ubuntu's sshd-socket-generator writes ssh.socket's addresses from the Port above, on IPv4 and
 # IPv6. Without it, both addresses are written here: a bare port binds IPv6 only, since
 # ssh.socket sets BindIPv6Only=ipv6-only.

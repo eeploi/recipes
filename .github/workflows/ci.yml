@@ -83,7 +83,7 @@ jobs:
           shellcheck -e SC1091 "$RUNNER_TEMP/first-boot.sh"
           bin/render.sh --bootstrap > "$RUNNER_TEMP/user-data.sh"
           shellcheck -e SC1091 "$RUNNER_TEMP/user-data.sh"
-          RENDER_RECIPES_VERSION=0.20.0 RENDER_PROVIDER=hetzner RENDER_HELPER_VERSION="${HELPER_TAG#v}" RENDER_HELPER_SHA256="$(printf '%064d' 0)" \
+          RENDER_RECIPES_VERSION=0.21.0 RENDER_PROVIDER=hetzner RENDER_HELPER_VERSION="${HELPER_TAG#v}" RENDER_HELPER_SHA256="$(printf '%064d' 0)" \
             bin/render.sh --bootstrap > "$RUNNER_TEMP/user-data-real.sh"
           shellcheck -e SC1091 "$RUNNER_TEMP/user-data-real.sh"
           mkdir "$RUNNER_TEMP/release"
@@ -430,9 +430,8 @@ jobs:
 
       # Each always step in markers runs twice in a fresh container of the OS with systemd running, so a
       # step reloads a running service as on a live server (nginx from nginx.org, with step 1's key,
-      # source and pin; Supervisor and cron too, from Ubuntu, for step 10), then its check
-      # (bin/run-twice.sh), with
-      # only the values the helper fills and as the helper runs it: from /, with its PATH and a
+      # source and pin; Supervisor and cron too, from Ubuntu, for step 10), then its check (bin/run-twice.sh),
+      # with only the values the helper fills and as the helper runs it: from /, with its PATH and a
       # clean environment. A step whose second run changes /etc fails. The host's kernel modules are mounted
       # read-only, so modprobe reads a real kernel's. A step that leaves a unit failed fails, and
       # the services still run after all of them. Then 07's check must fail with one interface
@@ -682,7 +681,7 @@ jobs:
 
       # Step 8 with another nginx file broken: the step fails and leaves /etc as it was, the default
       # site and a changed catch-all included, and nginx running. A copy left aside by a run that was
-      # cut off is what comes back. When nginx doesn't reload, the config comes back too. Then, with
+      # cut off is what comes back, with the nginx.conf there when it has none. When nginx doesn't reload, the config comes back too. Then, with
       # the broken file gone, the step and its check pass again; the check fails with a copy left.
       # The check fails on an nginx.conf without its server_tokens line, and with the package's
       # default site (conf.d/default.conf); the step writes nginx.conf again and removes that site.
@@ -710,7 +709,6 @@ jobs:
             refused "a broken file" "nginx refuses its config, it is as it was"
             rm /etc/nginx/conf.d/default.conf
             mkdir -p /etc/nginx/eeploi.prev/etc/nginx/sites-available
-            cp -a /etc/nginx/nginx.conf /etc/nginx/eeploi.prev/etc/nginx/nginx.conf
             echo "# old" > /etc/nginx/eeploi.prev/etc/nginx/sites-available/catch-all
             if bash /tmp/step; then echo "step 8 passed with a broken file"; exit 1; fi
             [ "$(cat $f)" = "# old" ]
@@ -1698,7 +1696,7 @@ jobs:
       # of the deploy group or a user whose main group it is (the deploy user as its member passes);
       # on a 00-eeploi.conf.prev left aside. The step stops, SSH as it was, when the deploy user has
       # no group of its own name, or sudo has a member or is a user's main group (/etc unchanged),
-      # and puts the config back, the old eeploi.conf kept, when sshd refuses it.
+      # and puts the config back when sshd refuses it.
       - name: server, the SSH check
         run: |
           docker exec server bash -euc '
@@ -1769,15 +1767,12 @@ jobs:
             bin/etc-state.sh | diff /root/etc-before -
             userdel x
             echo "Bogus yes" > /etc/ssh/sshd_config.d/00-aaa.conf
-            echo "# an old eeploi config" > /etc/ssh/sshd_config.d/eeploi.conf
             if bash /root/ssh-step 2> /root/out; then echo "step 4 passed with a config sshd refuses"; exit 1; fi
             grep -qxF "sshd refuses the new config, the SSH config is as it was" /root/out
             cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
             [ ! -e /etc/ssh/sshd_config.d/00-eeploi.conf.prev ]
-            [ -f /etc/ssh/sshd_config.d/eeploi.conf ]
             rm /etc/ssh/sshd_config.d/00-aaa.conf
             bash /root/ssh-step
-            [ ! -e /etc/ssh/sshd_config.d/eeploi.conf ]
             cmp /root/00-eeploi.conf /etc/ssh/sshd_config.d/00-eeploi.conf
             bash /root/ssh-check'
 
@@ -1846,10 +1841,10 @@ jobs:
       # An unknown host gets no TLS handshake from nginx, and no certificate. Step 8's check fails,
       # with its own message, with the catch-all off, not the default server, without
       # ssl_reject_handshake, or with a certificate in it; with Ubuntu's server_tokens line back in
-      # nginx.conf, or a server block that turns it on again (in
-      # any case), not with one in a comment; with a second client_max_body_size in http {}, or
-      # without 16m in eeploi-uploads.conf (another value, the line in a comment, no file), not with
-      # another value in a server block. nginx.org's temp folders are www-data's, the workers' user.
+      # nginx.conf, or a server block that turns it on again (in any case), not with one in a comment;
+      # with a second client_max_body_size in http {}, or without 16m in eeploi-uploads.conf (another
+      # value, the line in a comment, no file), not with another value in a server block. nginx.org's
+      # temp folders are www-data's, the workers' user.
       # The real IP check fails without the header line, without a range, or with a line nginx refuses.
       - name: server, the nginx catch-all
         run: |
