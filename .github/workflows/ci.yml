@@ -679,9 +679,10 @@ jobs:
       # The check fails on an nginx.conf without its server_tokens line, and with the package's
       # default site (conf.d/default.conf); the step writes nginx.conf again and removes that site.
       # With a client_max_body_size of another conf.d file's own in http {}, nginx refuses
-      # eeploi-uploads.conf: the step fails, /etc as it was, the file gone again. This container
-      # has Ubuntu's nginx, as a server built before 0.19.0 does: step 8 runs on a live server too
-      # (the server job has nginx.org's).
+      # eeploi-uploads.conf: the step fails, /etc as it was, the file gone again. D-35: the check
+      # fails on step 8's rotation of nginx's logs with 52 kept, a line less, another owner and
+      # another mode, and the step writes it again. This container has Ubuntu's nginx, as a server
+      # built before 0.19.0 does: step 8 runs on a live server too (the server job has nginx.org's).
       - name: nginx, a refused config
         run: |
           docker exec twice bash -euc '
@@ -730,6 +731,17 @@ jobs:
             bash /tmp/step
             [ ! -e /etc/nginx/conf.d/default.conf ]
             bash /tmp/check-08
+            r=/etc/logrotate.d/nginx
+            rotation() {
+              if bash /tmp/check-08 2> /tmp/out-08; then echo "08 check passed with $1"; exit 1; fi
+              grep -qxF "$2" /tmp/out-08 || { cat /tmp/out-08; echo "08 check failed otherwise with $1"; exit 1; }
+              bash /tmp/step
+              bash /tmp/check-08
+            }
+            sed -i "s/rotate 14/rotate 52/" "$r"; rotation "52 kept" "$r: not the rotation step 8 writes"
+            sed -i "/delaycompress/d" "$r"; rotation "a line less" "$r: not the rotation step 8 writes"
+            chown nobody "$r"; rotation "another owner" "$r: not a file, root'\''s, 0644"
+            chmod 664 "$r"; rotation "mode 664" "$r: not a file, root'\''s, 0644"
             mkdir /etc/nginx/eeploi.prev
             if bash /tmp/check-08 2> /tmp/out-08; then echo "08 check passed with a copy left aside"; exit 1; fi
             grep -qxF "an old nginx config is left aside (/etc/nginx/eeploi.prev)" /tmp/out-08
@@ -744,10 +756,10 @@ jobs:
             bash /tmp/check-08
             systemctl is-active nginx'
 
-      # The checks of steps 6 and 9 fail on their new lines: another SSH port in the jail, a jail
-      # file without growing bans, the recidive jail or its values, another user in the log path or
-      # the su line. Then each step writes its file again and its check passes.
-      - name: checks of 6 and 9, the values
+      # Step 6's check fails on its new lines: another SSH port in the jail, a jail file without
+      # growing bans, the recidive jail or its values. Then the step writes its file again and its
+      # check passes. Step 9's are with journald's cap, below.
+      - name: check of 6, the values
         run: |
           docker exec twice bash -euc '
             fails() {
@@ -763,9 +775,7 @@ jobs:
             for change in "/^bantime.increment/d" "/^bantime.maxtime/d" "/^\[recidive\]/,\$d" \
               "/^\[recidive\]/,\$ s/^enabled = true/enabled = false/" "/^findtime/d"; do
               fails stack/06-fail2ban.sh /etc/fail2ban/jail.d/eeploi.conf "$change" "eeploi'"'"'s jail is not the one step 6 writes"
-            done
-            fails stack/09-logs.sh /etc/logrotate.d/eeploi "s|^/home/deploy/|/home/other/|" "/home/\$DEPLOY_USER"
-            fails stack/09-logs.sh /etc/logrotate.d/eeploi "s/^    su .*/    su root root/" "su \$DEPLOY_USER"'
+            done'
 
       # Step 0 runs only at a first boot, so it is named here. Then its check passes with a comment
       # added, and fails on a key more, a key less, a key twice, another port, root as the user, a
@@ -911,20 +921,23 @@ jobs:
 
       # D-32: the server metapackages, with stand-in packages under their names and the targets', at
       # version 9999, as the real base-files breaks an older ubuntu-server. ubuntu-server depends on
-      # apport and multipath-tools, and on ci-tool; it recommends ci-rec, fwupd and a package not
-      # there. ubuntu-server-minimal depends on ci-base (by version, or ci-other), snapd,
-      # multipath-tools, and ci-none or the virtual ci-clock, which ci-tick provides.
-      # apport-core-dump-handler depends on apport, which depends on ci-own-a, which depends on
-      # ci-own-d (one by one, ci-own-d would go alone only in a second round); udisks2,
-      # multipath-tools, snapd and networkd-dispatcher depend on ci-own-b; fwupd depends on ci-own-c
-      # and recommends jq, udisks2 and fwupd-signed. ci-ntp, installed by hand as chrony on a
-      # server, recommends networkd-dispatcher. Every other ci- package, jq and every target but
-      # apport-core-dump-handler was installed as a dependency. Step 0 marks ci-tool, ci-rec,
-      # ci-base, ci-tick and jq as installed by hand, so they stay with ci-ntp, and purges the two
-      # metapackages, the eight targets, then ci-own-a, ci-own-b, ci-own-c and ci-own-d in one
-      # purge, each with a line: apt has nothing more to autoremove than before. A run again purges
-      # and keeps nothing, and the check passes; it fails with snapd, fwupd, fwupd-signed or
-      # networkd-dispatcher back.
+      # apport, multipath-tools, software-properties-common and lxd-installer, and on ci-tool; it
+      # recommends ci-rec, fwupd, landscape-common and a package not there. ubuntu-server-minimal
+      # depends on ci-base (by version, or ci-other), snapd, multipath-tools, and ci-none or the
+      # virtual ci-clock, which ci-tick provides. apport-core-dump-handler depends on apport, which
+      # depends on ci-own-a, which depends on ci-own-d (one by one, ci-own-d would go alone only in
+      # a second round); software-properties-common depends on packagekit; udisks2,
+      # multipath-tools, snapd, networkd-dispatcher, packagekit, landscape-common and lxd-installer
+      # depend on ci-own-b; fwupd depends on ci-own-c and recommends jq, udisks2 and fwupd-signed.
+      # ci-ntp, installed by hand as chrony on a server, recommends networkd-dispatcher. Every other
+      # ci- package, jq and every target but apport-core-dump-handler was installed as a
+      # dependency. Step 0 marks ci-tool, ci-rec, ci-base, ci-tick and jq as installed by hand, so
+      # they stay with ci-ntp, and purges the two metapackages, the twelve targets
+      # (software-properties-common and packagekit in one purge), then ci-own-a, ci-own-b, ci-own-c
+      # and ci-own-d in one purge, each with a line: apt has nothing more to autoremove than
+      # before. A run again purges and keeps nothing, and the check passes; it fails with snapd,
+      # fwupd, fwupd-signed, networkd-dispatcher, packagekit, packagekit with
+      # software-properties-common, landscape-common or lxd-installer back.
       - name: clean baseline, the server metapackages
         run: |
           docker exec twice bash -euc '
@@ -936,19 +949,23 @@ jobs:
               if [ -n "${4:-}" ]; then echo "Provides: $4" >> /tmp/debs/$1/DEBIAN/control; fi
               dpkg-deb -b --root-owner-group /tmp/debs/$1 /tmp/debs/$1.deb > /dev/null
             }
-            stand_in ubuntu-server "apport, multipath-tools, ci-tool" "ci-rec, fwupd, ci-missing"
+            stand_in ubuntu-server "apport, multipath-tools, software-properties-common, lxd-installer, ci-tool" \
+              "ci-rec, fwupd, landscape-common, ci-missing"
             stand_in ubuntu-server-minimal "ci-base (>= 1.0) | ci-other, snapd, multipath-tools, ci-none | ci-clock"
             stand_in ci-tick "" "" ci-clock
             stand_in apport-core-dump-handler apport
             stand_in apport ci-own-a
             stand_in ci-own-a ci-own-d
-            for pkg in udisks2 multipath-tools snapd networkd-dispatcher; do stand_in $pkg ci-own-b; done
+            stand_in software-properties-common packagekit
+            for pkg in udisks2 multipath-tools snapd networkd-dispatcher packagekit landscape-common lxd-installer; do
+              stand_in $pkg ci-own-b
+            done
             stand_in fwupd ci-own-c "jq, fwupd-signed, udisks2"
             stand_in ci-ntp "" networkd-dispatcher
             for pkg in ci-tool ci-rec ci-base ci-own-b ci-own-c ci-own-d jq fwupd-signed; do stand_in $pkg; done
             dpkg -i /tmp/debs/*.deb > /dev/null
             apt-mark auto ci-tool ci-rec ci-base ci-tick ci-own-a ci-own-b ci-own-c ci-own-d apport multipath-tools snapd udisks2 \
-              fwupd fwupd-signed jq networkd-dispatcher > /dev/null
+              fwupd fwupd-signed jq networkd-dispatcher software-properties-common packagekit landscape-common lxd-installer > /dev/null
             installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
             left() { apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort; }
             left > /tmp/before
@@ -962,8 +979,11 @@ jobs:
             [ "$(grep -E "^(Purged|Kept) " /tmp/out)" = "$expected" ] || { cat /tmp/out; echo "not the lines expected"; exit 1; }
             grep -qxF "Commandline: apt-get purge -yq ci-own-a ci-own-b ci-own-c ci-own-d" /var/log/apt/history.log \
               || { grep "^Commandline: " /var/log/apt/history.log | tail -n 5; echo "the leftovers went in more than one purge"; exit 1; }
+            grep -qxF "Commandline: apt-get purge -yq software-properties-common packagekit" /var/log/apt/history.log \
+              || { grep "^Commandline: " /var/log/apt/history.log | tail -n 12; echo "packagekit did not go in one purge with software-properties-common"; exit 1; }
             for pkg in ubuntu-server ubuntu-server-minimal apport-core-dump-handler apport udisks2 multipath-tools snapd \
-              fwupd fwupd-signed networkd-dispatcher ci-own-a ci-own-b ci-own-c ci-own-d; do
+              fwupd fwupd-signed networkd-dispatcher software-properties-common packagekit landscape-common lxd-installer \
+              ci-own-a ci-own-b ci-own-c ci-own-d; do
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
             for pkg in ci-tool ci-rec ci-base ci-tick jq ci-ntp; do
@@ -975,13 +995,16 @@ jobs:
             bash /tmp/step > /tmp/out
             if grep -E "^(Purged|Kept) " /tmp/out; then echo "a run again purged or kept a package"; exit 1; fi
             bash /tmp/check
-            # Each back alone, with what it depends on: the check fails on it.
+            # Each back alone, with what it depends on, packagekit also with software-properties-common:
+            # the check fails on it.
             dpkg -i /tmp/debs/ci-own-b.deb /tmp/debs/ci-own-c.deb > /dev/null
-            for pkg in snapd fwupd fwupd-signed networkd-dispatcher; do
-              dpkg -i /tmp/debs/$pkg.deb > /dev/null
-              if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with $pkg back"; exit 1; fi
-              grep -qxF "installed, and could go alone: $pkg" /tmp/out || { cat /tmp/out; echo "the check failed on another line with $pkg back"; exit 1; }
-              dpkg --purge $pkg > /dev/null
+            for item in snapd fwupd fwupd-signed networkd-dispatcher packagekit software-properties-common+packagekit \
+              landscape-common lxd-installer; do
+              pkgs=${item//+/ }
+              dpkg -i $(printf "/tmp/debs/%s.deb " $pkgs) > /dev/null
+              if bash /tmp/check > /tmp/out 2>&1; then echo "the check passed with $pkgs back"; exit 1; fi
+              grep -qxF "installed, and could go alone: $pkgs" /tmp/out || { cat /tmp/out; echo "the check failed on another line with $pkgs back"; exit 1; }
+              dpkg --purge $pkgs > /dev/null
             done
             dpkg --purge ci-own-b ci-own-c ci-tool ci-rec ci-base ci-tick jq ci-ntp > /dev/null
             bash /tmp/check
@@ -1439,7 +1462,11 @@ jobs:
       # fwupd-signed, held by ubuntu-server's Recommends, and jq by fwupd's alone; networkd-dispatcher,
       # held by chrony's Recommends, and chrony running as on a server (a container skips it), here
       # without control of the clock, which is the runner's, and as a simple service: in the
-      # container chronyd fails to send its ready notice to systemd (seen in CI). Before the first
+      # container chronyd fails to send its ready notice to systemd (seen in CI).
+      # software-properties-common, which ubuntu-server depends on and cloud-init recommends, with
+      # packagekit, which it depends on, so packagekit's purge alone would take it; lxd-installer,
+      # which ubuntu-server depends on, and landscape-common, held by its Recommends. rsyslog and
+      # ubuntu-pro-client, which ubuntu-minimal holds on a server, and which stay. Before the first
       # boot: a user of the image's own in sudo, which the clean baseline deletes (first-boot/00-image.sh, D-32); the deploy user with CI's key; and the
       # helper where the user data's download leaves it, as {helper_download} is eeploi's to render.
       # The release built above, served over HTTPS on localhost with a certificate the server trusts.
@@ -1462,8 +1489,8 @@ jobs:
           RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq systemd systemd-sysv \
                 openssh-server sudo kmod iproute2 logrotate python3 openssl ca-certificates cloud-init curl minisign cron
           RUN DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ubuntu-server udisks2 apport-core-dump-handler \
-                fwupd fwupd-signed jq chrony networkd-dispatcher \
-            && apt-mark auto fwupd fwupd-signed jq networkd-dispatcher > /dev/null \
+                fwupd fwupd-signed jq chrony networkd-dispatcher landscape-common rsyslog ubuntu-pro-client \
+            && apt-mark auto fwupd fwupd-signed jq networkd-dispatcher landscape-common > /dev/null \
             && mkdir -p /etc/systemd/system/apport.service.d /etc/systemd/system/chrony.service.d \
             && printf '[Unit]\nConditionVirtualization=\n' > /etc/systemd/system/apport.service.d/ci.conf \
             && printf '[Unit]\nConditionVirtualization=\n[Service]\nType=simple\nNotifyAccess=none\nEnvironmentFile=/etc/chrony-ci\n' \
@@ -1533,11 +1560,19 @@ jobs:
             # The purge of the handler alone would install another package or take apport.
             apt-get -s purge apport-core-dump-handler | grep -qE "^(Inst |Purg apport )" \
               || { apt-get -s purge apport-core-dump-handler; echo "the handler goes alone: the test proves nothing"; exit 1; }
+            installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
+            for pkg in software-properties-common packagekit lxd-installer; do
+              installed $pkg || { echo "$pkg is not installed before the first boot: the test proves nothing"; exit 1; }
+            done
+            # The purge of packagekit alone would take software-properties-common.
+            apt-get -s purge packagekit | grep -q "^Purg software-properties-common " \
+              || { apt-get -s purge packagekit; echo "packagekit goes alone: the test proves nothing"; exit 1; }
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-before
             # What ubuntu-server holds, but the packages step 0 purges; and where the dpkg log ends.
             dpkg-query -W -f "\${Depends}" ubuntu-server | tr ",|" "\n" | awk "{ sub(/:.*/, \"\", \$1); print \$1 }" | while read -r pkg; do
-              case " udisks2 multipath-tools apport-core-dump-handler apport snapd fwupd fwupd-signed networkd-dispatcher " in *" $pkg "*) continue ;; esac
-              if [ -n "$pkg" ] && [ "$(dpkg-query -W -f "\${db:Status-Status}" "$pkg" 2> /dev/null)" = installed ]; then echo "$pkg"; fi
+              case " udisks2 multipath-tools apport-core-dump-handler apport snapd fwupd fwupd-signed networkd-dispatcher \
+                software-properties-common packagekit landscape-common lxd-installer " in *" $pkg "*) continue ;; esac
+              if [ -n "$pkg" ] && installed "$pkg"; then echo "$pkg"; fi
             done > /root/held-before
             wc -l < /var/log/dpkg.log > /root/dpkg-lines-before
             timeout 120 bash -c "until curl -s -o /dev/null http://127.0.0.1:8099/; do sleep 1; done"
@@ -1860,6 +1895,55 @@ jobs:
             fails "a range nginx refuses" "test failed"
             bash /root/real-ip-check'
 
+      # D-35: step 8's own rotation of nginx's logs (its check's cases are in the always steps'
+      # container, above). A site's logs as eeploi-helper names them, on a test port: after a rotation every nginx process writes to the
+      # new logs, not to the ones rotated, and they are www-data's and adm's, 0640; the next rotation
+      # compresses the one before, and after 15 rotations 14 are kept.
+      - name: server, nginx's log rotation
+        run: |
+          docker exec server bash -euc '
+            r=/etc/logrotate.d/nginx
+            a=/var/log/nginx/eeploi-shop.example-access.log
+            e=/var/log/nginx/eeploi-shop.example-error.log
+            site=/etc/nginx/conf.d/zz-ci-logs.conf
+            printf "%s\n" "server {" "    listen 127.0.0.1:8097;" "    access_log $a;" "    error_log $e;" "    return 204;" "}" > "$site"
+            systemctl reload nginx
+            timeout 10 bash -c "until [ -e $a ] && [ -e $e ]; do sleep 0.2; done"
+            stat -c "%U:%G %a %n" /var/log/nginx /var/log/nginx/*
+            holds() { for pid in $(pgrep -x nginx); do find "/proc/$pid/fd" -lname "$1" | grep -q . || return 1; done; }
+            holds_none() { for pid in $(pgrep -x nginx); do if find "/proc/$pid/fd" -lname "$1" | grep -q .; then return 1; fi; done; }
+            # Each rotation after a request and an error line, so neither log is empty.
+            rotate() {
+              curl -fsS -o /dev/null http://127.0.0.1:8097/
+              echo "a line" >> "$e"
+              logrotate -f "$r"
+              for _ in $(seq 50); do
+                if holds "$a" && holds "$e" && holds_none "$a.1" && holds_none "$e.1"; then return 0; fi
+                sleep 0.2
+              done
+              for pid in $(pgrep -x nginx); do ls -l "/proc/$pid/fd"; done
+              echo "nginx did not open its logs again after the rotation"; exit 1
+            }
+            rotate
+            for f in "$a" "$e"; do
+              [ -s "$f.1" ] || { echo "$f was not rotated"; exit 1; }
+              [ "$(stat -c "%U:%G %a" "$f")" = "www-data:adm 640" ] || { stat -c "%U:%G %a %n" "$f"; echo "$f: not www-data'"'"'s and adm'"'"'s, 0640"; exit 1; }
+            done
+            curl -fsS -o /dev/null http://127.0.0.1:8097/
+            [ "$(wc -l < "$a")" = 1 ] && [ "$(wc -l < "$a.1")" = 1 ] || { echo "the request went to the rotated log"; exit 1; }
+            rotate
+            for f in "$a" "$e"; do
+              [ -s "$f.1" ] && gzip -t "$f.2.gz" || { ls -l /var/log/nginx; echo "$f: not .1, then .2.gz"; exit 1; }
+            done
+            for _ in $(seq 13); do rotate; done
+            for f in "$a" "$e"; do
+              gzip -t "$f.14.gz" || { ls -l /var/log/nginx; echo "$f: not 14 kept"; exit 1; }
+              if [ -e "$f.15.gz" ] || [ -e "$f.15" ]; then ls -l /var/log/nginx; echo "$f: more than 14 kept"; exit 1; fi
+            done
+            stat -c "%U:%G %a %n" /var/log/nginx/*
+            rm "$site" "$a"* "$e"*
+            systemctl reload nginx'
+
       # The deploy user logs in with OpenSSH's own client, as eeploi does, with its ed25519 key: the
       # host keys offered are ed25519 and RSA only, and the ECDSA key file is still there.
       - name: server, an SSH login
@@ -2131,13 +2215,15 @@ jobs:
             echo "$found"'
 
       # D-32: the clean baseline purged ubuntu-server, udisks2, multipath-tools, apport, fwupd with
-      # fwupd-signed (fwupd-refresh.timer is gone) and networkd-dispatcher, with what they left to
+      # fwupd-signed (fwupd-refresh.timer is gone), networkd-dispatcher, packagekit with
+      # software-properties-common in one purge (packagekit's apt hook is gone), landscape-common
+      # (its login notice is gone) and lxd-installer (its socket is gone), with what they left to
       # autoremove, those in one purge: apt has nothing more to autoremove than before the first
       # boot, every other package ubuntu-server held stays and dpkg removed none of them meanwhile
-      # (step 1 puts git back, for one), jq stays, marked as installed by hand, chrony stays and
-      # runs, apport and its handler went in one purge, so neither systemd-coredump nor
-      # python3-zstandard was installed in their place, apport's stop set core_pattern back to the
-      # kernel's own, and fs.suid_dumpable is 0 (D-38). D-38: the database's main process, killed,
+      # (step 1 puts git back, for one), nor rsyslog and ubuntu-pro-client, which stay, jq stays,
+      # marked as installed by hand, chrony stays and runs, apport and its handler went in one
+      # purge, so neither systemd-coredump nor python3-zstandard was installed in their place,
+      # apport's stop set core_pattern back to the kernel's own, and fs.suid_dumpable is 0 (D-38). D-38: the database's main process, killed,
       # runs again within 60 s (PostgreSQL's cluster unit has Restart=no without step 10's drop-in),
       # and logs in again. PHP-FPM gets no drop-in: its own unit, sury.org's here, has
       # Restart=on-failure (D-38).
@@ -2145,10 +2231,18 @@ jobs:
         run: |
           docker exec server bash -euc '
             installed() { [ "$(dpkg-query -W -f "\${db:Status-Status}" $1 2> /dev/null)" = installed ]; }
-            for pkg in ubuntu-server udisks2 multipath-tools apport-core-dump-handler apport fwupd fwupd-signed networkd-dispatcher; do
+            for pkg in ubuntu-server udisks2 multipath-tools apport-core-dump-handler apport fwupd fwupd-signed networkd-dispatcher \
+              software-properties-common packagekit landscape-common lxd-installer; do
               if installed $pkg; then echo "$pkg is installed"; exit 1; fi
             done
             [ "$(systemctl show -p LoadState --value fwupd-refresh.timer)" = not-found ] || { echo "fwupd-refresh.timer is there"; exit 1; }
+            [ "$(systemctl show -p LoadState --value lxd-installer.socket)" = not-found ] || { echo "lxd-installer.socket is there"; exit 1; }
+            [ ! -e /etc/apt/apt.conf.d/20packagekit ] || { echo "packagekit'"'"'s apt hook is there"; exit 1; }
+            if [ -e /etc/update-motd.d/50-landscape-sysinfo ] || [ -L /etc/update-motd.d/50-landscape-sysinfo ]; then
+              echo "landscape'"'"'s login notice is there"; exit 1
+            fi
+            grep -qxF "Commandline: apt-get purge -yq software-properties-common packagekit" /var/log/apt/history.log \
+              || { grep "^Commandline: apt-get purge" /var/log/apt/history.log; echo "packagekit did not go in one purge with software-properties-common"; exit 1; }
             grep -E "^(Purged|Kept) " /root/user-data.log || true
             left=$(sed -n "s/^Purged \(.*\), left behind by step 0.s purges\$/\1/p" /root/user-data.log | paste -sd " ")
             [ -n "$left" ] || { echo "no leftover purged: the test proves nothing"; exit 1; }
@@ -2164,7 +2258,7 @@ jobs:
             while read -r pkg; do
               installed $pkg || { echo "$pkg is gone"; exit 1; }
               if grep -qxF "$pkg" /root/removed; then echo "$pkg was removed in the first boot"; exit 1; fi
-            done < <(cat /root/held-before; echo jq; echo chrony)
+            done < <(cat /root/held-before; echo jq; echo chrony; echo rsyslog; echo ubuntu-pro-client)
             apt-mark showmanual | grep -qxF jq || { echo "jq is not marked as installed by hand"; exit 1; }
             systemctl is-active --quiet chrony.service || { systemctl status --no-pager chrony.service || true; echo "chrony is not running"; exit 1; }
             apt-get -s autoremove | awk "\$1 == \"Remv\" { print \$2 }" | LC_ALL=C sort > /root/autoremove-after

@@ -6,6 +6,15 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.21.0
+
+### Changed
+
+- The clean baseline (step 0) also purges packagekit with software-properties-common in one purge, landscape-common and lxd-installer, each when installed and it goes alone, then what they leave to autoremove, as for the other packages a server doesn't use (D-32, D-38). apt started packagekit's daemon after every run, through its apt hook; software-properties-common, which depends on packagekit, brings `add-apt-repository`, which no step uses, and packagekit's purge alone would take it, so the two go together. landscape-common ran a Python sysinfo script at every SSH login, for the login notice. lxd-installer installs LXD's snap on first use, and snapd already goes. rsyslog and ubuntu-pro-client stay. Its check also fails on any of them installed that could go alone, packagekit with software-properties-common as one (`installed, and could go alone: <packages>`).
+- Step 9 no longer writes `/etc/logrotate.d/eeploi`, the rotation of `/home/<deploy user>/.eeploi/*/*.log`, a path nothing writes to: Supervisor rotates the worker logs in its own folder, and the scheduler's output is discarded. Its check of the file's path and `su` line, and of `logrotate -d` taking it, goes with it. The journald cap stays.
+- Step 8 writes nginx's log rotation whole, eeploi's own, like `nginx.conf` (`/etc/logrotate.d/nginx`, D-35): every log in `/var/log/nginx`, a site's too, daily, 14 kept, as Ubuntu's rotation did (nginx.org's, there since 0.19.0, keeps 52), compressed but the newest, none rotated while empty, a new log `www-data:adm` 0640 (nginx gives the log to `www-data`, its workers' user, anyway as it opens it again), then `USR1` to `/run/nginx.pid`, so nginx opens its logs again. An nginx update keeps it (D-27). Its check needs the file byte for byte, root's and 0644.
+- CI: the clean baseline's stand-ins add packagekit, software-properties-common, landscape-common and lxd-installer: step 0 purges the four, packagekit with software-properties-common in one purge, and the check fails with each back, packagekit alone or with software-properties-common. The server image has them as ubuntu-server and cloud-init bring them, and rsyslog and ubuntu-pro-client: after the first boot the four are gone, with packagekit's apt hook, landscape's login notice and lxd-installer's socket, and rsyslog and ubuntu-pro-client stay. Step 8's check fails with 52 kept, a line less, another owner or another mode, and the step puts it right. The server job tests step 8's rotation of a site's logs: every nginx process writes to the new logs after it, their owner and mode, the compression at the next rotation and 14 kept.
+
 ## 0.20.1
 
 ### Changed
