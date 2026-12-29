@@ -6,16 +6,24 @@
 
 # eeploi recipes
 
-What [eeploi](https://eeploi.com) runs on a server it sets up, one bash file per step. You can read every line that runs as root right here.
+The scripts [eeploi](https://eeploi.com) runs to set up a server. Every line that runs as root is here to read.
 
-A new server runs the user data (`ubuntu-26.04/bootstrap`) once, as root, at its first boot. It installs eeploi-helper, which downloads a signed release of this repo, checks every file against the signed manifest and runs the steps (`ubuntu-26.04/steps`). Later, the helper runs a newer release's `always` steps the same way (`recipe-run`).
+## How it works
 
-- `stack/`: the steps every Ubuntu release shares.
-- `ubuntu-26.04/`: what differs per Ubuntu release (an OS folder, `bin/os-folders.sh`).
-- `first-boot/`: what runs only at a first boot.
-- `bin/`: tooling and tests, not part of a server.
+1. A new server runs the user data built from `ubuntu-26.04/bootstrap` once, at its first boot.
+2. That installs eeploi-helper.
+3. The helper downloads a signed release of this repo, checks every file, and runs the steps.
 
-Each step `NN-name.sh` has a read-only check next to it (`NN-name.check.sh`). [DECISIONS.md](DECISIONS.md) records what was chosen on purpose (`D-n`), [PROBES.md](PROBES.md) the probes, and the comments in `.github/workflows/ci.yml` what CI tests.
+Newer releases later update live servers the same way.
+
+## Layout
+
+- `stack/`: steps for every Ubuntu release.
+- `ubuntu-26.04/`: what is different on Ubuntu 26.04.
+- `first-boot/`: steps that only run at the first boot.
+- `bin/`: tools and tests. Never runs on a server.
+
+Most steps have a check next to them that only reads. Why we chose something is in [DECISIONS.md](DECISIONS.md).
 
 ## Steps
 
@@ -49,17 +57,21 @@ Each step `NN-name.sh` has a read-only check next to it (`NN-name.check.sh`). [D
 
 ## Markers
 
-`markers` gives each step one marker: `first-boot` (only at a first boot), `always` (on a live server too, in a rollout) or `window` (on a live server only with a manual "update now"). Flags may follow, comma separated: `security`, `needs-restart`, `needs-reboot`.
+Each step has one marker in `markers`:
+
+- `first-boot`: only at the first boot.
+- `always`: also on live servers, when a new release rolls out.
+- `window`: on live servers only after "update now".
+
+Optional flags: `security`, `needs-restart`, `needs-reboot`.
 
 ## Releases
 
-A pull request renames `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) to `## VERSION`, with an empty `## Unreleased` above it. After its merge, run `bin/release` in your own terminal (`--check` only runs the checks). It releases `main`'s head and reads its values from that commit (D-26):
+1. In a pull request, rename `## Unreleased` in CHANGELOG.md to the new version.
+2. In the same pull request, add a new, empty `## Unreleased` above it.
+3. After the merge, run `bin/release` in your own terminal (`--check` only checks).
 
-- **Version:** the top `## VERSION` heading in CHANGELOG.md.
-- **Helper:** `HELPER_TAG` in `.github/workflows/ci.yml`.
-- **Providers:** the lines of `providers`.
-
-It checks that CI passed on that commit, asks once, then builds, signs (minisign asks for the key password), checks a draft and publishes it. Publishing makes the `v*` tag and can't be undone (D-21). A run that stops before publishing leaves at most a draft: delete it (`gh release delete vVERSION -R eeploi/recipes`) and run again.
+It releases main's head: it checks CI, signs (minisign asks for the key password) and publishes. Publishing makes the tag and can't be undone. A run that stops early leaves at most a draft: `gh release delete vVERSION -R eeploi/recipes`, then run again.
 
 ## Contributing
 

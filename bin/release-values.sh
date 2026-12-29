@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Sourced by bin/release and by CI.
 # D-26: the values a release takes from the commit it releases, read with strict patterns. Each function reads one file and prints its value on stdout,
-# or prints why it can't and returns 1. README, Releases, has the rules.
+# or prints why it can't and returns 1. Each function's comment has its rule.
 
 provider_name='^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$' # the helper's rule, as bin/build-release.sh
 
