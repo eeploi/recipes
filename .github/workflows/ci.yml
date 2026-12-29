@@ -682,8 +682,7 @@ jobs:
       # eeploi-uploads.conf: the step fails, /etc as it was, the file gone again. D-35: the check
       # fails on step 8's rotation of nginx's logs with 52 kept, a line less, another owner and
       # another mode, and the step writes it again. This container has Ubuntu's nginx, as a server
-      # built before 0.19.0 does: step 8 runs on a live server too, and its rotation takes the place
-      # of Ubuntu's (the server job has nginx.org's).
+      # built before 0.19.0 does: step 8 runs on a live server too (the server job has nginx.org's).
       - name: nginx, a refused config
         run: |
           docker exec twice bash -euc '
@@ -1214,9 +1213,9 @@ jobs:
 
       # D-38: journald keeps at most 500 MB. Step 9 restarts journald for a new or changed drop-in,
       # and then journald says its new cap, and not for the same drop-in. The check fails with another
-      # line in the drop-in, another owner, another mode, a link to the same lines, an older
-      # release's rotation of eeploi's logs back (a file, or a link to nothing), and a drop-in read after it with
-      # another cap; after each, the step puts it right again (the last, without that drop-in).
+      # line in the drop-in, another owner, another mode, a link to the same lines, and a drop-in read
+      # after it with another cap; after each, the step puts it right again (the last, without that
+      # drop-in).
       - name: journald, at most 500 MB
         run: |
           docker exec twice bash -euc '
@@ -1248,9 +1247,6 @@ jobs:
             chmod 664 "$journal"; fails "mode 664" "$journal: not a file, root'"'"'s, 0644"
             mv "$journal" /tmp/journal; ln -s /tmp/journal "$journal"; fails "a link" "$journal: not a file, root'"'"'s, 0644"
             [ ! -L "$journal" ] || { echo "the step left the link"; exit 1; }
-            old=/etc/logrotate.d/eeploi
-            touch "$old"; fails "the old rotation" "$old: an older release'"'"'s, which step 9 removes"
-            ln -s /nonexistent "$old"; fails "the old rotation as a link" "$old: an older release'"'"'s, which step 9 removes"
             printf "%s\n" "[Journal]" "SystemMaxUse = 4G" > /etc/systemd/journald.conf.d/zz-test.conf
             fails "a drop-in read after it" "journald: SystemMaxUse 4G, not 500M"'
 

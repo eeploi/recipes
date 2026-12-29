@@ -113,7 +113,7 @@ rm -rf "$nginx_prev"
 # nginx update keeps it, and logrotate skips the package's new one, left as .dpkg-dist): every log in
 # /var/log/nginx, a site's too, daily, 14 kept, compressed but the newest, none while empty; then
 # nginx opens its logs again. nginx.org's keeps 52. A new log is www-data's, the workers' user, as
-# nginx makes it when it opens the log again; nginx.org's own user isn't there with Ubuntu's nginx.
+# nginx makes it when it opens the log again.
 # Not nginx's config, so not set aside above. Through a pipe: Ubuntu's install (uutils) refused a
 # here-document on stdin where the file was already there, as the package's is.
 cat <<'ROTATE' | install -D -m 644 /dev/stdin /etc/logrotate.d/nginx
