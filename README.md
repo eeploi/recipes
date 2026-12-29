@@ -127,7 +127,7 @@ Each test case is a comment in `.github/workflows/ci.yml`, next to the step that
   Composer, as the deploy user runs it, is the release step 1 pins. Step 1's Composer with a wrong SHA-256 stops with its message and leaves the Composer there as it was, no temp file; the check fails on another Composer, owner or mode; the step puts the pinned one in place of another one and of none, makes it root's and 0755 again, and leaves it the same on a second run.
   The settings SSH runs with, after every drop-in, are step 4's.
   nginx refuses the TLS handshake for an unknown host.
-  Step 8's rotation of nginx's logs takes a site's as the helper names them: after a rotation every nginx process writes to the new logs, which are `www-data`'s and `adm`'s, 0640, the next rotation compresses the one before, and 14 are kept. Step 8's check fails with 52 kept, a line less, another owner or another mode, and the step puts it right (D-35).
+  Step 8's rotation of nginx's logs takes a site's as the helper names them: after a rotation every nginx process writes to the new logs, which are `www-data`'s and `adm`'s, 0640, the next rotation compresses the one before, and 14 are kept (D-35).
   The deploy user logs in with OpenSSH's client and a key, as eeploi does, and gets the ed25519 host key.
   A user the image brings in `sudo` is deleted by the clean baseline before step 4.
   The admin user: a bad name, key or hash, or only some of the three, stops its step with nothing written; good values make it, and it logs in with its key and gets `sudo` with its password. Only the deploy user's group, `sudo` and `eeploi-ssh` log in. The fingerprint doesn't count the admin user as an image's user.
