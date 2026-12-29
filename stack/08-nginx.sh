@@ -110,7 +110,7 @@ rm -rf "$nginx_prev"
 # nginx update keeps it, and logrotate skips the package's new one, left as .dpkg-dist): every log in
 # /var/log/nginx, a site's too, daily, 14 kept, compressed but the newest, none while empty; then
 # nginx opens its logs again. nginx.org's keeps 52. After a rotation a new log is www-data's and
-# adm's, 0640.
+# adm's, 0640: nginx gives it to www-data, its workers' user, anyway as it opens it again.
 # Not nginx's config, so not set aside above. Through a pipe: Ubuntu's install (uutils) refused a
 # here-document on stdin where the file was already there, as the package's is.
 cat <<'ROTATE' | install -D -m 644 /dev/stdin /etc/logrotate.d/nginx
@@ -131,7 +131,7 @@ cat <<'ROTATE' | install -D -m 644 /dev/stdin /etc/logrotate.d/nginx
     endscript
 }
 ROTATE
-# nginx makes a site's first log root's and 0644, so its folder keeps site users out: root's, entered
-# only by nginx's workers (www-data), which open their logs again after a rotation.
+# nginx makes a site's first log root's and 0644, so its folder keeps site users out: root's, and
+# only nginx's workers (www-data) may pass through it, to open their logs again after a rotation.
 chown root:www-data /var/log/nginx
-chmod 750 /var/log/nginx
+chmod 710 /var/log/nginx

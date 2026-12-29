@@ -748,8 +748,8 @@ jobs:
             sed -i "/delaycompress/d" "$r"; rotation "a line less" "$r: not the rotation step 8 writes"
             chown nobody "$r"; rotation "another owner" "$r: not a file, root'\''s, 0644"
             chmod 664 "$r"; rotation "mode 664" "$r: not a file, root'\''s, 0644"
-            chmod 755 /var/log/nginx; rotation "a log folder of 0755" "/var/log/nginx is not root'\''s and www-data'\''s, 0750"
-            chgrp adm /var/log/nginx; rotation "a log folder of group adm" "/var/log/nginx is not root'\''s and www-data'\''s, 0750"
+            chmod 755 /var/log/nginx; rotation "a log folder of 0755" "/var/log/nginx: not a folder, root'\''s and www-data'\''s, 0710"
+            chgrp adm /var/log/nginx; rotation "a log folder of group adm" "/var/log/nginx: not a folder, root'\''s and www-data'\''s, 0710"
             mkdir /etc/nginx/eeploi.prev
             if bash /tmp/check-08 2> /tmp/out-08; then echo "08 check passed with a copy left aside"; exit 1; fi
             grep -qxF "an old nginx config is left aside (/etc/nginx/eeploi.prev)" /tmp/out-08
@@ -1914,10 +1914,9 @@ jobs:
             systemctl reload nginx
             timeout 10 bash -c "until [ -e $a ] && [ -e $e ]; do sleep 0.2; done"
             stat -c "%U:%G %a %n" /var/log/nginx /var/log/nginx/*
-            useradd -r -M -s /usr/sbin/nologin ci-site
-            cant_read() { if runuser -u ci-site -- cat "$1" > /dev/null 2>&1; then echo "a site user reads $1"; exit 1; fi; }
-            cant_read "$a"; cant_read "$e"
-            if runuser -u ci-site -- ls /var/log/nginx > /dev/null 2>&1; then echo "a site user lists /var/log/nginx"; exit 1; fi
+            useradd -M -N -s /usr/sbin/nologin ci-site
+            denied() { if runuser -u ci-site -- "$@" > /dev/null 2>&1; then echo "a site user can: $*"; exit 1; fi; }
+            denied cat "$a"; denied cat "$e"; denied ls /var/log/nginx
             holds() { for pid in $(pgrep -x nginx); do find "/proc/$pid/fd" -lname "$1" | grep -q . || return 1; done; }
             holds_none() { for pid in $(pgrep -x nginx); do if find "/proc/$pid/fd" -lname "$1" | grep -q .; then return 1; fi; done; }
             # Each rotation after a request and an error line, so neither log is empty.
@@ -1937,7 +1936,7 @@ jobs:
               [ -s "$f.1" ] || { echo "$f was not rotated"; exit 1; }
               [ "$(stat -c "%U:%G %a" "$f")" = "www-data:adm 640" ] || { stat -c "%U:%G %a %n" "$f"; echo "$f: not www-data'"'"'s and adm'"'"'s, 0640"; exit 1; }
             done
-            cant_read "$a.1"; cant_read "$e.1"
+            denied cat "$a.1"; denied cat "$e.1"
             curl -fsS -o /dev/null http://127.0.0.1:8097/
             [ "$(wc -l < "$a")" = 1 ] && [ "$(wc -l < "$a.1")" = 1 ] || { echo "the request went to the rotated log"; exit 1; }
             rotate

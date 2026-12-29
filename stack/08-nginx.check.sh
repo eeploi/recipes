@@ -35,8 +35,8 @@ http {
     include /etc/nginx/sites-enabled/*;
 }' ] || { echo 'nginx.conf is not the one step 8 writes' >&2; exit 1; }
 for d in sites-available sites-enabled; do [ -d "/etc/nginx/$d" ] || { echo "/etc/nginx/$d is missing" >&2; exit 1; }; done
-# No site user enters nginx's log folder: root's, and only nginx's workers (www-data) may.
-[ "$(stat -c %U:%G:%a /var/log/nginx)" = root:www-data:750 ] || { echo "/var/log/nginx is not root's and www-data's, 0750" >&2; exit 1; }
+# D-35: no site user enters nginx's log folder: root's, and only nginx's workers (www-data) pass through.
+[ "$(stat -c '%F %U:%G %a' /var/log/nginx)" = 'directory root:www-data 710' ] || { echo "/var/log/nginx: not a folder, root's and www-data's, 0710" >&2; exit 1; }
 # D-35: nginx's log rotation is eeploi's, as step 8 writes it, root's and 0644: 14 kept.
 rotate=/etc/logrotate.d/nginx
 cmp -s "$rotate" - <<'ROTATE' || { echo "$rotate: not the rotation step 8 writes" >&2; exit 1; }
