@@ -28,7 +28,7 @@ chmod 600 "$tmp"
 mv -f "$tmp" "$3/.ssh/authorized_keys"' authorize-key "from=\"$deploy_from\",restrict $DEPLOY_KEY" "$deploy_type $deploy_blob" "/home/$DEPLOY_USER" < /dev/null
 # Each site runs as its own user, in a PHP-FPM pool of its own (eeploi-helper php-pool-write). FPM
 # needs one pool to start: [www] stays www-data's, on demand, so it holds no processes, two at most,
-# and nothing reaches it: its socket is root's, 0600 (nginx runs as www-data).
+# and nothing reaches it: its socket is root's, 0600.
 sed -i -e 's/^pm = .*/pm = ondemand/' -e 's/^pm\.max_children = .*/pm.max_children = 2/' \
   -e 's/^;\?listen\.owner = .*/listen.owner = root/' -e 's/^;\?listen\.group = .*/listen.group = root/' \
   -e 's/^;\?listen\.mode = .*/listen.mode = 0600/' /etc/php/$PHP/fpm/pool.d/www.conf

@@ -46,14 +46,14 @@ nginx_refused() {
   echo "$1" >&2
   exit 1
 }
-# D-35: eeploi's own nginx.conf, written whole over nginx.org's. Workers run as www-data, not as
-# nginx.org's user nginx: eeploi-helper reads the user from this file, and site isolation counts on
-# it. It reads conf.d and sites-enabled, the folders made below, where eeploi-helper links each site.
+# D-35: eeploi's own nginx.conf, written whole over nginx.org's. Workers run as nginx, nginx.org's
+# own user: eeploi-helper reads the user from this file, and site isolation counts on it. It reads
+# conf.d and sites-enabled, the folders made below, where eeploi-helper links each site.
 # No nginx version or build name in the Server header and on error pages (server_tokens off). D-27:
 # an nginx update keeps this nginx.conf.
 cat > /etc/nginx/nginx.conf <<'NGINX'
 # Written by step 8 of the eeploi recipes.
-user www-data;
+user nginx;
 worker_processes auto;
 pid /run/nginx.pid;
 error_log /var/log/nginx/error.log;
@@ -109,8 +109,8 @@ rm -rf "$nginx_prev"
 # D-35: nginx's log rotation, eeploi's own, written whole like nginx.conf over the package's (D-27: an
 # nginx update keeps it, and logrotate skips the package's new one, left as .dpkg-dist): every log in
 # /var/log/nginx, a site's too, daily, 14 kept, compressed but the newest, none while empty; then
-# nginx opens its logs again. nginx.org's keeps 52. After a rotation a new log is www-data's and
-# adm's, 0640: nginx gives it to www-data, its workers' user, anyway as it opens it again.
+# nginx opens its logs again. nginx.org's keeps 52. After a rotation a new log is nginx's and adm's,
+# 0640: nginx gives it to its workers' user anyway as it opens it again.
 # Not nginx's config, so not set aside above. Through a pipe: Ubuntu's install (uutils) refused a
 # here-document on stdin where the file was already there, as the package's is.
 cat <<'ROTATE' | install -D -m 644 /dev/stdin /etc/logrotate.d/nginx
@@ -122,7 +122,7 @@ cat <<'ROTATE' | install -D -m 644 /dev/stdin /etc/logrotate.d/nginx
     compress
     delaycompress
     notifempty
-    create 0640 www-data adm
+    create 0640 nginx adm
     sharedscripts
     postrotate
         if [ -f /run/nginx.pid ]; then
@@ -132,6 +132,6 @@ cat <<'ROTATE' | install -D -m 644 /dev/stdin /etc/logrotate.d/nginx
 }
 ROTATE
 # nginx makes a site's first log root's and 0644, so its folder keeps site users out: root's, and
-# only nginx's workers (www-data) may pass through it, to open their logs again after a rotation.
-chown root:www-data /var/log/nginx
+# only nginx's workers (nginx) may pass through it, to open their logs again after a rotation.
+chown root:nginx /var/log/nginx
 chmod 710 /var/log/nginx

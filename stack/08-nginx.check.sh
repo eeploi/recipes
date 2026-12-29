@@ -10,10 +10,10 @@ fi
 [ -d /etc/nginx/ssl ]
 # No old config left aside: a run that was cut off leaves one.
 [ ! -e /etc/nginx/eeploi.prev ] || { echo 'an old nginx config is left aside (/etc/nginx/eeploi.prev)' >&2; exit 1; }
-# nginx.conf is eeploi's, as step 8 writes it: workers as www-data, conf.d and sites-enabled read,
+# nginx.conf is eeploi's, as step 8 writes it: workers as nginx, conf.d and sites-enabled read,
 # server_tokens off. D-27: an nginx update keeps it. No default site of the package's.
 [ "$(cat /etc/nginx/nginx.conf)" = '# Written by step 8 of the eeploi recipes.
-user www-data;
+user nginx;
 worker_processes auto;
 pid /run/nginx.pid;
 error_log /var/log/nginx/error.log;
@@ -35,8 +35,8 @@ http {
     include /etc/nginx/sites-enabled/*;
 }' ] || { echo 'nginx.conf is not the one step 8 writes' >&2; exit 1; }
 for d in sites-available sites-enabled; do [ -d "/etc/nginx/$d" ] || { echo "/etc/nginx/$d is missing" >&2; exit 1; }; done
-# D-35: no site user enters nginx's log folder: root's, and only nginx's workers (www-data) pass through.
-[ "$(stat -c '%F %U:%G %a' /var/log/nginx)" = 'directory root:www-data 710' ] || { echo "/var/log/nginx: not a folder, root's and www-data's, 0710" >&2; exit 1; }
+# D-35: no site user enters nginx's log folder: root's, and only nginx's workers (nginx) pass through.
+[ "$(stat -c '%F %U:%G %a' /var/log/nginx)" = 'directory root:nginx 710' ] || { echo "/var/log/nginx: not a folder, root's and nginx's, 0710" >&2; exit 1; }
 # D-35: nginx's log rotation is eeploi's, as step 8 writes it, root's and 0644: 14 kept.
 rotate=/etc/logrotate.d/nginx
 cmp -s "$rotate" - <<'ROTATE' || { echo "$rotate: not the rotation step 8 writes" >&2; exit 1; }
@@ -48,7 +48,7 @@ cmp -s "$rotate" - <<'ROTATE' || { echo "$rotate: not the rotation step 8 writes
     compress
     delaycompress
     notifempty
-    create 0640 www-data adm
+    create 0640 nginx adm
     sharedscripts
     postrotate
         if [ -f /run/nginx.pid ]; then
