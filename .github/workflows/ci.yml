@@ -1899,36 +1899,43 @@ jobs:
             fails "a range nginx refuses" "test failed"
             bash /root/real-ip-check'
 
-      # D-35: nginx.org's own log rotation, its package's file, which step 8 leaves as it is: every
-      # log in /var/log/nginx, daily, 52 kept, compressed but the newest (delaycompress), none
-      # rotated while empty, a new log made nginx's and adm's, 0640, then USR1 to /run/nginx.pid, the
-      # pid file step 8's nginx.conf names. A site's logs as eeploi-helper names them, on a test
-      # port: after a rotation every nginx process writes to the new logs, not to the ones rotated,
-      # and nginx, as it opens them again, gives them to its workers' user, www-data, 0640, the
-      # group adm. A second rotation compresses the first.
+      # D-35: step 8's own rotation of nginx's logs. Its check fails with 52 kept (nginx.org's), with
+      # a line less, another owner and another mode, and step 8 puts it right. A site's logs as
+      # eeploi-helper names them, on a test port: after a rotation every nginx process writes to the
+      # new logs, not to the ones rotated, and they are www-data's and adm's, 0640; the next rotation
+      # compresses the one before, and after 15 rotations 14 are kept.
       - name: server, nginx's log rotation
         run: |
           docker exec server bash -euc '
             r=/etc/logrotate.d/nginx
-            [ "$(dpkg -S "$r")" = "nginx: $r" ]
-            if dpkg -V nginx | grep " $r\$"; then echo "$r: not the package'"'"'s"; exit 1; fi
-            for line in "/var/log/nginx/*.log {" daily "rotate 52" compress delaycompress notifempty "create 640 nginx adm" \
-              sharedscripts "if [ -f /run/nginx.pid ]; then" "kill -USR1 \`cat /run/nginx.pid\`"; do
-              sed "s/^[[:space:]]*//" "$r" | grep -qxF "$line" || { cat "$r"; echo "$r: no line: $line"; exit 1; }
-            done
-            grep -qx "pid /run/nginx.pid;" /etc/nginx/nginx.conf
+            cat "$r"
+            grep -qx "    rotate 14" "$r"
+            bin/render.sh --step stack/08-nginx.sh > /root/nginx-step
+            bin/render.sh --check stack/08-nginx.sh > /root/nginx-check
+            bash /root/nginx-check
+            fails() {
+              if bash /root/nginx-check > /root/out 2>&1; then echo "the nginx check passed with $1"; exit 1; fi
+              grep -qF "$2" /root/out || { cat /root/out; echo "the nginx check failed on another line with $1"; exit 1; }
+              bash /root/nginx-step > /dev/null
+              bash /root/nginx-check
+            }
+            sed -i "s/rotate 14/rotate 52/" "$r"; fails "52 kept" "$r: not the rotation step 8 writes"
+            sed -i "/delaycompress/d" "$r"; fails "a line less" "$r: not the rotation step 8 writes"
+            chown nobody "$r"; fails "another owner" "$r: not a file, root'"'"'s, 0644"
+            chmod 664 "$r"; fails "mode 664" "$r: not a file, root'"'"'s, 0644"
             a=/var/log/nginx/eeploi-shop.example-access.log
             e=/var/log/nginx/eeploi-shop.example-error.log
             site=/etc/nginx/conf.d/zz-ci-logs.conf
             printf "%s\n" "server {" "    listen 127.0.0.1:8097;" "    access_log $a;" "    error_log $e;" "    return 204;" "}" > "$site"
             systemctl reload nginx
             timeout 10 bash -c "until [ -e $a ] && [ -e $e ]; do sleep 0.2; done"
-            curl -fsS -o /dev/null http://127.0.0.1:8097/
-            echo "a line" >> "$e"
             stat -c "%U:%G %a %n" /var/log/nginx /var/log/nginx/*
             holds() { for pid in $(pgrep -x nginx); do find "/proc/$pid/fd" -lname "$1" | grep -q . || return 1; done; }
             holds_none() { for pid in $(pgrep -x nginx); do if find "/proc/$pid/fd" -lname "$1" | grep -q .; then return 1; fi; done; }
+            # Each rotation after a request and an error line, so neither log is empty.
             rotate() {
+              curl -fsS -o /dev/null http://127.0.0.1:8097/
+              echo "a line" >> "$e"
               logrotate -f "$r"
               for _ in $(seq 50); do
                 if holds "$a" && holds "$e" && holds_none "$a.1" && holds_none "$e.1"; then return 0; fi
@@ -1944,10 +1951,14 @@ jobs:
             done
             curl -fsS -o /dev/null http://127.0.0.1:8097/
             [ "$(wc -l < "$a")" = 1 ] && [ "$(wc -l < "$a.1")" = 1 ] || { echo "the request went to the rotated log"; exit 1; }
-            echo "a line" >> "$e"
             rotate
             for f in "$a" "$e"; do
               [ -s "$f.1" ] && gzip -t "$f.2.gz" || { ls -l /var/log/nginx; echo "$f: not .1, then .2.gz"; exit 1; }
+            done
+            for _ in $(seq 13); do rotate; done
+            for f in "$a" "$e"; do
+              gzip -t "$f.14.gz" || { ls -l /var/log/nginx; echo "$f: not 14 kept"; exit 1; }
+              if [ -e "$f.15.gz" ] || [ -e "$f.15" ]; then ls -l /var/log/nginx; echo "$f: more than 14 kept"; exit 1; fi
             done
             stat -c "%U:%G %a %n" /var/log/nginx/*
             rm "$site" "$a"* "$e"*

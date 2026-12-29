@@ -1,6 +1,7 @@
 # 8. nginx: eeploi's own nginx.conf (no version in its headers and error pages), room for large
 #    headers, request bodies up to 16 MB, no default site, a catch-all that refuses the TLS handshake
-#    for unknown hosts; the old config comes back when nginx refuses the new one or doesn't reload
+#    for unknown hosts; the old config comes back when nginx refuses the new one or doesn't reload.
+#    eeploi's own rotation of nginx's logs, 14 days kept
 STEP='8. nginx'
 # The files this step changes stay aside until nginx takes the new config, and come back if it
 # doesn't: a live server keeps serving its sites. A copy left aside by a run that was cut off is the
@@ -108,3 +109,27 @@ nginx -t || nginx_refused 'nginx refuses its config, it is as it was'
 # D-13: a reload nginx takes, then rejects, isn't caught here.
 systemctl try-reload-or-restart nginx || nginx_refused 'nginx did not reload, its config is as it was'
 rm -rf "$nginx_prev"
+# D-35: nginx's log rotation, eeploi's own, written whole like nginx.conf over the package's (D-27: an
+# nginx update keeps it, and logrotate skips the package's new one, left as .dpkg-dist): every log in
+# /var/log/nginx, a site's too, daily, 14 kept, compressed but the newest, none while empty; then
+# nginx opens its logs again. nginx.org's keeps 52. A new log is www-data's, the workers' user, as
+# nginx makes it when it opens the log again; nginx.org's own user isn't there with Ubuntu's nginx.
+# Not nginx's config, so not set aside above.
+install -D -m 644 /dev/stdin /etc/logrotate.d/nginx <<'ROTATE'
+# Written by step 8 of the eeploi recipes.
+/var/log/nginx/*.log {
+    daily
+    missingok
+    rotate 14
+    compress
+    delaycompress
+    notifempty
+    create 0640 www-data adm
+    sharedscripts
+    postrotate
+        if [ -f /run/nginx.pid ]; then
+            kill -USR1 "$(cat /run/nginx.pid)"
+        fi
+    endscript
+}
+ROTATE

@@ -35,6 +35,27 @@ http {
     include /etc/nginx/sites-enabled/*;
 }' ] || { echo 'nginx.conf is not the one step 8 writes' >&2; exit 1; }
 for d in sites-available sites-enabled; do [ -d "/etc/nginx/$d" ] || { echo "/etc/nginx/$d is missing" >&2; exit 1; }; done
+# D-35: nginx's log rotation is eeploi's, as step 8 writes it, root's and 0644: 14 kept.
+rotate=/etc/logrotate.d/nginx
+cmp -s "$rotate" - <<'ROTATE' || { echo "$rotate: not the rotation step 8 writes" >&2; exit 1; }
+# Written by step 8 of the eeploi recipes.
+/var/log/nginx/*.log {
+    daily
+    missingok
+    rotate 14
+    compress
+    delaycompress
+    notifempty
+    create 0640 www-data adm
+    sharedscripts
+    postrotate
+        if [ -f /run/nginx.pid ]; then
+            kill -USR1 "$(cat /run/nginx.pid)"
+        fi
+    endscript
+}
+ROTATE
+[ "$(stat -c '%F %U:%G %a' "$rotate")" = 'regular file root:root 644' ] || { echo "$rotate: not a file, root's, 0644" >&2; exit 1; }
 [ ! -e /etc/nginx/conf.d/default.conf ] || { echo "nginx's default site is on (conf.d/default.conf)" >&2; exit 1; }
 # No nginx version in a header or an error page: no file nginx reads turns server_tokens on again (on
 # or build), in any block. Comments don't count. A rough reading, not the probe's: a # inside a
