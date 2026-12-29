@@ -1,11 +1,13 @@
 # 0. The image's extras go, so every server starts the same whatever its provider's image brought
 #    (D-32: the users the image made, with cloud-init's sudo rule for them; DigitalOcean's
 #    droplet-agent, its keyring, apt source and pin; ModemManager; the server metapackages, then
-#    udisks2, multipath-tools, apport, snapd, fwupd and networkd-dispatcher; what those purges leave
-#    to autoremove; swap files; sysctl files no package owns; no key fingerprints of a deleted
-#    default user in cloud-init's boot.
+#    udisks2, multipath-tools, apport, snapd, fwupd, networkd-dispatcher, packagekit with
+#    software-properties-common, landscape-common and lxd-installer; what those purges leave to
+#    autoremove; swap files; sysctl files no package owns; no key fingerprints of a deleted default
+#    user in cloud-init's boot.
 #    Kept: cloud-init, the network config, the provider's apt mirror, every other package the
-#    metapackages held, jq, and what the image itself left to autoremove.
+#    metapackages held, jq, rsyslog, ubuntu-pro-client, and what the image itself left to
+#    autoremove.
 #    The users deleted are recorded in /etc/eeploi/image-users. Users go only before the helper's
 #    first good run of the recipes (its state) and while there is no record: on a server eeploi set
 #    up, any user is eeploi's or the owner's).
@@ -44,9 +46,10 @@ image_alone() {
 image_autoremove() { apt-get -s autoremove | awk '$1 == "Remv" || $1 == "Purg" { print $2 }' | LC_ALL=C sort; }
 image_left_before=$(image_autoremove)
 # D-32: the server metapackages go first, as they hold fwupd (and by it udisks2), multipath-tools,
-# apport and snapd. Every other package one depends on or recommends is marked as installed by hand
-# first, so it stays and no autoremove takes it: on some images cloud-init, sudo and apparmor are
-# held by ubuntu-server-minimal alone. For a virtual name, each installed package that provides it. The
+# apport, snapd, software-properties-common, landscape-common and lxd-installer. Every other
+# package one depends on or recommends is marked as installed by hand first, so it stays and no
+# autoremove takes it: on some images cloud-init, sudo and apparmor are held by
+# ubuntu-server-minimal alone. For a virtual name, each installed package that provides it. The
 # list is read into a variable first, so a dpkg-query that fails stops the step; with nothing found
 # to keep, the metapackage stays.
 # apport and its handler go in one purge, as each holds the other: apport depends on the handler or
@@ -58,7 +61,14 @@ image_left_before=$(image_autoremove)
 # daemon, which an owner's scripts may use.
 # networkd-dispatcher is held by chrony's Recommends: chrony stays, and polls its sources without
 # the hook that marks them online or offline as the network goes up or down.
+# software-properties-common (add-apt-repository; step 1 writes its sources itself) depends on
+# packagekit, whose apt hook starts its daemon after every apt run: they go in one purge, as
+# packagekit's alone would take software-properties-common. landscape-common runs its sysinfo
+# script at every SSH login (the login notice). lxd-installer installs LXD's snap on first use, and
+# snapd goes above. rsyslog stays (ufw logs to it, in /var/log/syslog), and so does
+# ubuntu-pro-client, which ubuntu-minimal depends on.
 image_targets='udisks2 multipath-tools apport-core-dump-handler+apport snapd fwupd+fwupd-signed networkd-dispatcher'
+image_targets+=' software-properties-common+packagekit landscape-common lxd-installer'
 image_providers() {
   dpkg-query -W -f '${db:Status-Status} ${Package} ${Provides}\n' \
     | awk -v name="$1" '$1 == "installed" { for (i = 3; i <= NF; i++) { p = $i; sub(/,$/, "", p); if (p == name) print $2 } }'
