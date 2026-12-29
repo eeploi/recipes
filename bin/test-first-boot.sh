@@ -94,7 +94,7 @@ fresh; echo 'HELPER=1' >> "$conf"; stops "a key it doesn't know"
 fresh; echo '# a comment' >> "$conf"; stops "a line that is no value"
 fresh; sed -i '/^DATABASE=/d' "$conf"; stops "a value missing"
 for bad in 'REPORT_URL=file:///etc/shadow' 'REPORT_URL=https://eeploi.example/a b' 'REPORT_URL=' 'REPORT_URL=None' \
-  'REPORT_URL=none ' 'REPORT_URL=nonesuch' 'RECIPES_VERSION=0.13' \
+  'REPORT_URL=none ' 'REPORT_URL=nonesuch' 'RECIPES_VERSION=0.21' \
   'PROVIDER=Hetzner' 'PROVIDER=-x' 'DEPLOY_USER=root' 'DEPLOY_USER=Deploy' 'SSH_PORT=2222' 'SSH_PORT=32768' 'PHP=8' \
   'DEPLOY_KEY=command="sh" ssh-ed25519 AAAA' 'TRUSTED_IPS=203.0.113.10 *' 'TRUSTED_IPS=' 'RANGES=' \
   'RANGES=192.0.2.0/24;reboot' 'RANGES=192.0.2.0' 'RANGES=2400:CB00::/32' 'DATABASE=sqlite3' 'ADMIN_USER=Owner'; do

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Step 10's stop order (D-36: Supervisor's drop-in; D-37: the rest), as root in the always steps'
-# container (systemd, with cron, nginx and Supervisor from Ubuntu, no database and no PHP), after
-# bin/run-twice.sh has run step 10. For CI only.
+# container (systemd, with cron and Supervisor from Ubuntu and nginx from nginx.org, no database
+# and no PHP), after bin/run-twice.sh has run step 10. For CI only.
 # - The check fails with a line more in each file step 10 writes, another owner, another mode, a link
 #   to the same lines; with Supervisor's drop-in on disk but not loaded (Ubuntu's own unit says
 #   KillMode=process); with a file loaded without one of its lines or units (Supervisor's stop

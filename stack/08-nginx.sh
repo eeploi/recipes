@@ -7,8 +7,7 @@ STEP='8. nginx'
 # doesn't: a live server keeps serving its sites. A copy left aside by a run that was cut off is the
 # old config, so it stays. Every file this step writes or removes is in nginx_files.
 nginx_files='/etc/nginx/nginx.conf /etc/nginx/conf.d/eeploi-fastcgi.conf /etc/nginx/conf.d/eeploi-uploads.conf
-/etc/nginx/conf.d/default.conf /etc/nginx/sites-enabled/default /etc/nginx/sites-available/catch-all /etc/nginx/sites-enabled/catch-all
-/etc/nginx/ssl/catch-all.crt /etc/nginx/ssl/catch-all.key'
+/etc/nginx/conf.d/default.conf /etc/nginx/sites-available/catch-all /etc/nginx/sites-enabled/catch-all'
 nginx_prev=/etc/nginx/eeploi.prev
 nginx_present() { [ -e "$1" ] || [ -L "$1" ]; }
 if [ ! -d "$nginx_prev" ]; then
@@ -19,8 +18,8 @@ if [ ! -d "$nginx_prev" ]; then
   done
   mv "$nginx_prev.new" "$nginx_prev"
 fi
-# A copy left aside by an older release has no nginx.conf, which that release never changed: the one
-# here is the old one. Without it, a restore would remove nginx.conf.
+# A copy whose removal was cut off may have no nginx.conf: it takes the one here, the last one nginx
+# took, so a restore never removes nginx.conf.
 if [ ! -e "$nginx_prev/etc/nginx/nginx.conf" ]; then
   mkdir -p "$nginx_prev/etc/nginx"
   cp -a /etc/nginx/nginx.conf "$nginx_prev/etc/nginx/nginx.conf.new"
@@ -47,10 +46,9 @@ nginx_refused() {
   echo "$1" >&2
   exit 1
 }
-# D-35: eeploi's own nginx.conf, written whole, the same for nginx.org's package and for Ubuntu's (on
-# a server built earlier, as this step runs on a live server too). Workers run as www-data, as
-# Ubuntu's did: eeploi-helper reads the user from this file, and site isolation counts on it. It
-# reads conf.d and sites-enabled, the folders made below, where eeploi-helper links each site.
+# D-35: eeploi's own nginx.conf, written whole over nginx.org's. Workers run as www-data, not as
+# nginx.org's user nginx: eeploi-helper reads the user from this file, and site isolation counts on
+# it. It reads conf.d and sites-enabled, the folders made below, where eeploi-helper links each site.
 # No nginx version or build name in the Server header and on error pages (server_tokens off). D-27:
 # an nginx update keeps this nginx.conf.
 cat > /etc/nginx/nginx.conf <<'NGINX'
@@ -90,12 +88,11 @@ NGINX
 cat > /etc/nginx/conf.d/eeploi-uploads.conf <<'NGINX'
 client_max_body_size 16m;
 NGINX
-# No default site: nginx.org's (conf.d/default.conf), or Ubuntu's on a server built earlier.
-rm -f /etc/nginx/conf.d/default.conf /etc/nginx/sites-enabled/default
-# The catch-all for unknown hosts refuses the TLS handshake before any HTTP, so it needs no
-# certificate: the self-signed one an older release made goes.
+# No default site: nginx.org's (conf.d/default.conf).
+rm -f /etc/nginx/conf.d/default.conf
+# eeploi-helper keeps a site's certificate in /etc/nginx/ssl. The catch-all for unknown hosts
+# refuses the TLS handshake before any HTTP, so it needs no certificate.
 install -d -m 755 /etc/nginx/ssl
-rm -f /etc/nginx/ssl/catch-all.crt /etc/nginx/ssl/catch-all.key
 cat > /etc/nginx/sites-available/catch-all <<'NGINX'
 server {
     listen 443 ssl default_server;
