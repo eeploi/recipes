@@ -24,10 +24,6 @@ if [ "${DATABASE:-}" = mysql-server ] && [ "$(dpkg --print-architecture)" != amd
   echo "MySQL's own source has no build for $(dpkg --print-architecture): MariaDB or PostgreSQL, or an amd64 server." >&2
   exit 1
 fi
-# D-5: the Launchpad PPA an older release added has no builds for new Ubuntu releases: its source
-# and key go.
-rm -f /etc/apt/keyrings/ondrej.asc /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg /etc/apt/trusted.gpg.d/ondrej-ubuntu-php.gpg~ \
-  /etc/apt/sources.list.d/ondrej-ubuntu-php-*.list /etc/apt/sources.list.d/ondrej-ubuntu-php-*.sources
 # D-35: nginx and what a site's own code uses come from each project's own package source, one major
 # version a release, the same on every OS. Each is a fixed source, read with its own key only
 # (Signed-By), the key pinned here byte for byte. No fallback to Ubuntu's packages: the server gets
@@ -111,10 +107,9 @@ vcV0wl+DODz9hw==
 KEY
 apt_source nginx https://nginx.org/packages/ubuntu resolute nginx
 printf 'Package: nginx\nPin: version 1.30.*\nPin-Priority: 990\n' > /etc/apt/preferences.d/nginx.pref
-# PHP: packages.sury.org/php (Ondřej Surý), for every version; a package's name holds its version
-# (php8.5-fpm). Key 15058500A0235D97F5D10063B188E2B695BD4743 (RSA 3072, from
-# https://packages.sury.org/php/apt.gpg; D-12: it expires 2028-02-04). It replaces the Launchpad PPA,
-# removed above.
+# D-5: PHP from packages.sury.org/php (Ondřej Surý), for every version; a package's name holds its
+# version (php8.5-fpm). Key 15058500A0235D97F5D10063B188E2B695BD4743 (RSA 3072, from
+# https://packages.sury.org/php/apt.gpg; D-12: it expires 2028-02-04).
 cat > /etc/apt/keyrings/sury-php.asc <<'KEY'
 -----BEGIN PGP PUBLIC KEY BLOCK-----
 
@@ -543,9 +538,6 @@ apt-get install -yq --no-install-recommends nginx redis-server supervisor nodejs
 # each Node.js update removes /usr/lib/node_modules/npm, a builtin config in it too.
 install -d -m 755 /usr/etc
 echo 'update-notifier=false' > /usr/etc/npmrc
-# The npm an older release pinned in /usr/local goes: it came first in PATH, ahead of Node.js's.
-rm -rf /usr/local/lib/node_modules/npm
-rm -f /usr/local/bin/npm /usr/local/bin/npx
 # The download below runs only once checked: pinned_download NAME URL SHA256 FILE downloads URL to
 # FILE, a temp file the caller made, and checks it against its pinned SHA256. A download that fails
 # or doesn't match: FILE goes, and the step stops with a message.

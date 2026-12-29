@@ -15,15 +15,8 @@ done
 [ "$(sha256sum < /usr/local/bin/composer)" = '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec  -' ] \
   || { echo 'Composer is not the pinned release' >&2; exit 1; }
 [ "$(stat -c %U:%G:%a /usr/local/bin/composer)" = root:root:755 ] || { echo 'Composer is not root'\''s and 0755' >&2; exit 1; }
-# npm's global config turns its update notice off, and holds nothing else; no npm of an older
-# release in /usr/local, ahead of Node.js's.
+# npm's global config turns its update notice off, and holds nothing else.
 [ "$(cat /usr/etc/npmrc)" = 'update-notifier=false' ] || { echo "npm's global config is not the one step 1 writes" >&2; exit 1; }
-if [ -e /usr/local/lib/node_modules/npm ] || [ -e /usr/local/bin/npm ]; then echo "an older release's npm is in /usr/local" >&2; exit 1; fi
-# The Launchpad PPA's source and key are gone.
-if compgen -G '/etc/apt/sources.list.d/ondrej-ubuntu-php-*' >/dev/null || compgen -G '/etc/apt/trusted.gpg.d/ondrej-ubuntu-php*' >/dev/null \
-  || [ -e /etc/apt/keyrings/ondrej.asc ]; then
-  echo 'the Launchpad PPA is still a source' >&2; exit 1
-fi
 # D-35: each project's own source, read with its own key only, the key step 1 pins (its SHA-256), and
 # each package installed from it, at the major of this release (by the version each source gives):
 # pinned_source NAME SHA256 URI SUITE COMPONENT, then from_source PACKAGE PATTERN.

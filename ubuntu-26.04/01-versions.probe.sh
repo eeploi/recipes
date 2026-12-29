@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Probe: versions. The packages installed of nginx, PHP-FPM, PostgreSQL, MariaDB, MySQL, Redis,
-# Node.js, npm and Composer; the npm that runs first (an older release's in /usr/local, else the one
-# Node.js bundles) and the Composer step 1 installs in /usr/local, read from their files: neither
-# runs. None of them: no lines. PROBES.md.
+# Node.js, npm and Composer; the npm Node.js bundles and the Composer step 1 installs in /usr/local,
+# read from their files: neither runs. None of them: no lines. PROBES.md.
 # Lines: package <name> <version>, npm <version>, composer <version>.
 set -euo pipefail
 # No settings.
@@ -17,12 +16,11 @@ if command -v dpkg-query > /dev/null; then
 fi
 
 version='^[0-9]+\.[0-9]+\.[0-9]+([.+~-][0-9A-Za-z.+~-]*)?$'
-for npm in /usr/local/lib/node_modules/npm/package.json /usr/lib/node_modules/npm/package.json; do
-  [ -f "$npm" ] || continue
+npm=/usr/lib/node_modules/npm/package.json
+if [ -f "$npm" ]; then
   v=$(sed -n 's/^  "version": "\([^"]*\)",*$/\1/p' "$npm" | head -n 1)
   [[ ! $v =~ $version ]] || echo "npm $v"
-  break
-done
+fi
 # Composer's phar holds its version as a constant, in plain text.
 composer=/usr/local/bin/composer
 if [ -f "$composer" ]; then

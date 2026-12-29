@@ -9,8 +9,8 @@ STEP='7. Updates and kernel hardening'
 # D-6: each project's own source step 1 adds gets every update too (D-35: within the major its
 # channel, package name or pin holds): a deliberate exception to security updates only. None of
 # them has a security channel of its own, and their security fixes come as point releases. Each by
-# its Release file's origin and suite (MySQL's has no suite), and only where its source is there: a
-# server built earlier gets only the ones it has.
+# its Release file's origin and suite (MySQL's has no suite), and only where its source is there (of
+# the databases', the one step 1 adds).
 origin() { [ ! -f "/etc/apt/sources.list.d/$1.sources" ] || printf 'Unattended-Upgrade::Allowed-Origins { "%s"; };\n' "$2"; }
 # shellcheck disable=SC2016 # the ${} is apt's
 {
