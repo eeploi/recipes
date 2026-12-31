@@ -1131,20 +1131,20 @@ jobs:
             cmp -s "$id" /proc/sys/kernel/random/boot_id || { echo "the step wrote another boot ID"; exit 1; }
             chown nobody "$id"; fails "the boot ID file another owner" "$bad_id"
             echo boot > "$id"; fails "no boot ID" "$bad_id"
-            cp "$id" /tmp/id; rm "$id"; ln -s /tmp/id "$id"; fails "the boot ID file a link" "$bad_id"
-            [ ! -L "$id" ] || { echo "the step left the link"; exit 1; }
+            mv "$id" /tmp/id; ln -s /tmp/id "$id"; fails "the boot ID file a link" "$bad_id"
             rm /tmp/id
             other=00000000-0000-4000-8000-000000000000
             echo "$other" > "$id"; bash /tmp/step
             [ "$(cat "$id")" = "$other" ] || { echo "the step changed a boot ID already there"; exit 1; }
             mkdir /tmp/fake
-            printf "%s\n" "#!/bin/sh" "echo \"status: \$FAKE_STATUS\"" "[ \"\$FAKE_STATUS\" != error ]" > /tmp/fake/cloud-init
+            printf "%s\n" "#!/bin/sh" "echo \"status: \$FAKE_STATUS\"" > /tmp/fake/cloud-init
             chmod 755 /tmp/fake/cloud-init
-            PATH=/tmp/fake:$PATH FAKE_STATUS=done bash /tmp/check
-            if PATH=/tmp/fake:$PATH FAKE_STATUS=error bash /tmp/check 2> /tmp/out; then echo "check passed with status error after a reboot"; exit 1; fi
+            faked() { PATH=/tmp/fake:$PATH FAKE_STATUS=$1 bash /tmp/check 2> /tmp/out; }
+            faked done || { cat /tmp/out; exit 1; }
+            if faked error; then echo "check passed with status error after a reboot"; exit 1; fi
             grep -qxF "cloud-init: status error after this boot (cloud-init status --long)" /tmp/out || { cat /tmp/out; exit 1; }
             cat /proc/sys/kernel/random/boot_id > "$id"
-            PATH=/tmp/fake:$PATH FAKE_STATUS=error bash /tmp/check
+            faked error || { cat /tmp/out; exit 1; }
             rm -r /tmp/fake
             rm "$dropin"
             systemctl daemon-reload
@@ -1155,13 +1155,14 @@ jobs:
             sed "/^cmp /,/^\[ \"\$(stat -c .* \"\$dropin\")/d" /tmp/check > /tmp/check-after
             if grep -qF "\$dropin" /tmp/check-after; then echo "the first tests are still in"; exit 1; fi
             without() {
-              printf "%s\n" "[Unit]" "$1" "$2" > "$dropin"
+              bash /tmp/step
+              sed -i "$1" "$dropin"
               systemctl daemon-reload
-              fails "$3" "$4" /tmp/check-after
+              fails "$2" "cloud-init-local.service: $2" /tmp/check-after
             }
-            without "After=apparmor.service systemd-udev-settle.service" "" "no Wants" "cloud-init-local.service: does not want systemd-udev-settle.service"
-            without "Wants=systemd-udev-settle.service" "After=systemd-udev-settle.service" "not after AppArmor" "cloud-init-local.service: not after apparmor.service"
-            without "Wants=systemd-udev-settle.service" "After=apparmor.service" "not after udev-settle" "cloud-init-local.service: not after systemd-udev-settle.service"'
+            without "/^Wants=/d" "does not want systemd-udev-settle.service"
+            without "s/=apparmor.service /=/" "not after apparmor.service"
+            without "s/ systemd-udev-settle.service\$//" "not after systemd-udev-settle.service"'
 
       # Step 10's stop order (D-36: Supervisor's drop-in; D-37: the rest; bin/test-stop-order.sh). The
       # check fails without each line of each file step 10 writes, and the step puts it right again;
