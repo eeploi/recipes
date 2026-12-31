@@ -430,7 +430,8 @@ jobs:
 
       # Each always step in markers runs twice in a fresh container of the OS with systemd running, so a
       # step reloads a running service as on a live server (nginx from nginx.org, with step 1's key,
-      # source and pin; Supervisor and cron too, from Ubuntu, for step 10), then its check (bin/run-twice.sh),
+      # source and pin; Supervisor and cron too, from Ubuntu, for step 10; /etc/eeploi, as the user data
+      # makes it), then its check (bin/run-twice.sh),
       # with only the values the helper fills and as the helper runs it: from /, with its PATH and a
       # clean environment. A step whose second run changes /etc fails. The host's kernel modules are mounted
       # read-only, so modprobe reads a real kernel's. A step that leaves a unit failed fails, and
@@ -475,6 +476,7 @@ jobs:
             systemctl enable --now nginx
             systemctl is-active fail2ban nginx
             cp /etc/ufw/sysctl.conf /tmp/ufw-ubuntu
+            install -d -m 755 /etc/eeploi
             bin/run-twice.sh
             systemctl is-active fail2ban nginx
             bin/render.sh --step stack/07-updates.sh > /tmp/step-07
@@ -1096,15 +1098,19 @@ jobs:
             bash /tmp/check
             rm -r /tmp/debs'
 
-      # cloud-init after AppArmor (D-29: canonical/cloud-init#7210): the check fails with another
-      # line in the drop-in, another owner, another mode, and a link to the same lines; after each,
-      # the step puts it right again. Without the drop-in loaded, Ubuntu's own unit is not after
-      # apparmor.service, and the check's last test fails (run alone, as its first ones fail
-      # first). A container can't reproduce the race.
-      - name: cloud-init after AppArmor, its check
+      # cloud-init waits for udev (D-29: canonical/cloud-init#7210): the check fails with another
+      # line in the drop-in, another owner, another mode, and a link to the same lines; so with the
+      # boot ID file gone, another owner, no boot ID in it and a link. After each, the step puts it
+      # right again; it keeps a boot ID already there. Without the drop-in loaded, Ubuntu's own unit
+      # neither wants nor is after either unit, and the check fails without each of its three
+      # (run without its first tests, which fail first). cloud-init's status, faked: an error fails
+      # the check after a reboot, not in the boot the step first ran in. A container can't reproduce
+      # the race.
+      - name: cloud-init waits for udev, its check
         run: |
           docker exec twice bash -euc '
-            dropin=/etc/systemd/system/cloud-init-local.service.d/10-after-apparmor.conf
+            dropin=/etc/systemd/system/cloud-init-local.service.d/eeploi.conf
+            id=/etc/eeploi/first-boot-id
             bin/render.sh --step "$RECIPES_OS/00-cloud-init.sh" > /tmp/step
             bin/render.sh --check "$RECIPES_OS/00-cloud-init.sh" > /tmp/check
             bash /tmp/check
@@ -1119,13 +1125,43 @@ jobs:
             chmod 664 "$dropin"; fails "mode 664" "$dropin: not a file, root'"'"'s, 0644"
             mv "$dropin" /tmp/dropin; ln -s /tmp/dropin "$dropin"; fails "a link" "$dropin: not a file, root'"'"'s, 0644"
             [ ! -L "$dropin" ] || { echo "the step left the link"; exit 1; }
-            rm "$dropin" /tmp/dropin
+            rm /tmp/dropin
+            bad_id="$id: not a file, root'"'"'s, 0644, with a boot ID"
+            rm "$id"; fails "no boot ID file" "$bad_id"
+            cmp -s "$id" /proc/sys/kernel/random/boot_id || { echo "the step wrote another boot ID"; exit 1; }
+            chown nobody "$id"; fails "the boot ID file another owner" "$bad_id"
+            echo boot > "$id"; fails "no boot ID" "$bad_id"
+            cp "$id" /tmp/id; rm "$id"; ln -s /tmp/id "$id"; fails "the boot ID file a link" "$bad_id"
+            [ ! -L "$id" ] || { echo "the step left the link"; exit 1; }
+            rm /tmp/id
+            other=00000000-0000-4000-8000-000000000000
+            echo "$other" > "$id"; bash /tmp/step
+            [ "$(cat "$id")" = "$other" ] || { echo "the step changed a boot ID already there"; exit 1; }
+            mkdir /tmp/fake
+            printf "%s\n" "#!/bin/sh" "echo \"status: \$FAKE_STATUS\"" "[ \"\$FAKE_STATUS\" != error ]" > /tmp/fake/cloud-init
+            chmod 755 /tmp/fake/cloud-init
+            PATH=/tmp/fake:$PATH FAKE_STATUS=done bash /tmp/check
+            if PATH=/tmp/fake:$PATH FAKE_STATUS=error bash /tmp/check 2> /tmp/out; then echo "check passed with status error after a reboot"; exit 1; fi
+            grep -qxF "cloud-init: status error after this boot (cloud-init status --long)" /tmp/out || { cat /tmp/out; exit 1; }
+            cat /proc/sys/kernel/random/boot_id > "$id"
+            PATH=/tmp/fake:$PATH FAKE_STATUS=error bash /tmp/check
+            rm -r /tmp/fake
+            rm "$dropin"
             systemctl daemon-reload
-            after=$(systemctl show -p After --value cloud-init-local.service)
-            case " $after " in *" apparmor.service "*) echo "Ubuntu'"'"'s unit is after apparmor.service: $after"; exit 1 ;; esac
-            sed "/^cmp /,/^\[ \"\$(stat /d" /tmp/check > /tmp/check-after
-            if grep -qE "^(cmp|\[ \"\$\(stat) " /tmp/check-after; then echo "the first tests are still in"; exit 1; fi
-            fails "the drop-in not loaded" "cloud-init-local.service: not after apparmor.service" /tmp/check-after'
+            for p in Wants After; do
+              v=$(systemctl show -p "$p" --value cloud-init-local.service)
+              case " $v " in *" apparmor.service "* | *" systemd-udev-settle.service "*) echo "Ubuntu'"'"'s unit: $p=$v"; exit 1 ;; esac
+            done
+            sed "/^cmp /,/^\[ \"\$(stat -c .* \"\$dropin\")/d" /tmp/check > /tmp/check-after
+            if grep -qF "\$dropin" /tmp/check-after; then echo "the first tests are still in"; exit 1; fi
+            without() {
+              printf "%s\n" "[Unit]" "$1" "$2" > "$dropin"
+              systemctl daemon-reload
+              fails "$3" "$4" /tmp/check-after
+            }
+            without "After=apparmor.service systemd-udev-settle.service" "" "no Wants" "cloud-init-local.service: does not want systemd-udev-settle.service"
+            without "Wants=systemd-udev-settle.service" "After=systemd-udev-settle.service" "not after AppArmor" "cloud-init-local.service: not after apparmor.service"
+            without "Wants=systemd-udev-settle.service" "After=apparmor.service" "not after udev-settle" "cloud-init-local.service: not after systemd-udev-settle.service"'
 
       # Step 10's stop order (D-36: Supervisor's drop-in; D-37: the rest; bin/test-stop-order.sh). The
       # check fails without each line of each file step 10 writes, and the step puts it right again;

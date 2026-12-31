@@ -90,7 +90,7 @@ IFS= read -r -d '' STEP_GROUPS <<'GROUPS' || true
 helper 0. Lock root password
 helper 0. Values
 helper 0. apt retries
-helper 0. cloud-init after AppArmor
+helper 0. cloud-init waits for udev
 helper 0. Stop apt's timers
 helper 0. Clean baseline
 helper 0. Swap
