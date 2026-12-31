@@ -430,8 +430,7 @@ jobs:
 
       # Each always step in markers runs twice in a fresh container of the OS with systemd running, so a
       # step reloads a running service as on a live server (nginx from nginx.org, with step 1's key,
-      # source and pin; Supervisor and cron too, from Ubuntu, for step 10; /etc/eeploi, as the user data
-      # makes it), then its check (bin/run-twice.sh),
+      # source and pin; Supervisor and cron too, from Ubuntu, for step 10), then its check (bin/run-twice.sh),
       # with only the values the helper fills and as the helper runs it: from /, with its PATH and a
       # clean environment. A step whose second run changes /etc fails. The host's kernel modules are mounted
       # read-only, so modprobe reads a real kernel's. A step that leaves a unit failed fails, and
@@ -476,7 +475,6 @@ jobs:
             systemctl enable --now nginx
             systemctl is-active fail2ban nginx
             cp /etc/ufw/sysctl.conf /tmp/ufw-ubuntu
-            install -d -m 755 /etc/eeploi
             bin/run-twice.sh
             systemctl is-active fail2ban nginx
             bin/render.sh --step stack/07-updates.sh > /tmp/step-07
@@ -1128,7 +1126,7 @@ jobs:
             rm /tmp/dropin
             bad_id="$id: not a file, root'"'"'s, 0644, with a boot ID"
             rm "$id"; fails "no boot ID file" "$bad_id"
-            cmp -s "$id" /proc/sys/kernel/random/boot_id || { echo "the step wrote another boot ID"; exit 1; }
+            [ "$(cat "$id")" = "$(cat /proc/sys/kernel/random/boot_id)" ] || { echo "the step wrote another boot ID"; exit 1; }
             chown nobody "$id"; fails "the boot ID file another owner" "$bad_id"
             echo boot > "$id"; fails "no boot ID" "$bad_id"
             mv "$id" /tmp/id; ln -s /tmp/id "$id"; fails "the boot ID file a link" "$bad_id"
