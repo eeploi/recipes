@@ -32,7 +32,7 @@ Most steps have a check next to them that only reads. Why we chose something is 
 | 0 | `first-boot/00-lock-root.sh` | Locks root's password |
 | 0 | `stack/00-values.sh` | Writes the values to `/etc/eeploi/recipes.conf` |
 | 0 | `stack/00-apt-retries.sh` | apt retries a dropped connection and waits for dpkg's lock |
-| 0 | `ubuntu-26.04/00-cloud-init.sh` | cloud-init starts after AppArmor (D-29) |
+| 0 | `ubuntu-26.04/00-cloud-init.sh` | cloud-init waits until udev has renamed the network card (D-29) |
 | 0 | `first-boot/00-apt-timers.sh` | Stops apt's daily timers for the first boot |
 | 0 | `first-boot/00-image.sh` | Clean baseline: removes the users and packages the provider's image added (D-32) |
 | 0 | `first-boot/00-swap.sh` | eeploi's own swap file |

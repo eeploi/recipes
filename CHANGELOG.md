@@ -6,6 +6,14 @@ All notable changes to eeploi recipes, in the style of [Keep a Changelog](https:
 
 ## Unreleased
 
+## 0.22.0
+
+### Changed
+
+- Step 0's cloud-init drop-in also has cloud-init-local wait for `systemd-udev-settle.service`, so udev has renamed the network card before cloud-init's DHCP (D-29). The wait for AppArmor alone was too short on Hetzner. The drop-in is now `/etc/systemd/system/cloud-init-local.service.d/eeploi.conf`.
+- Step 0 writes `/etc/eeploi/first-boot-id`, the boot it first ran in. Its check needs it, and fails when `cloud-init status` reads error in a later boot.
+- CI: the check fails without each line of the drop-in and with the boot ID file wrong. A faked cloud-init error fails it in a later boot, not in the first.
+
 ## 0.21.0
 
 ### Changed
